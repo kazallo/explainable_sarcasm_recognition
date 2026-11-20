@@ -95,12 +95,19 @@ def sample_weights(table, train_mask: np.ndarray) -> torch.Tensor:
     return torch.tensor(w / w.mean(), dtype=torch.float32)
 
 
-def main(dataset: str, seeds: int) -> None:
-    table, features, usable = load_dataset(dataset, f"{dataset}_roberta_clean.npy")
+def main(dataset: str, seeds: int, v2: bool = False) -> None:
+    feat_file = f"{dataset}_roberta_v2.npy" if v2 else f"{dataset}_roberta_clean.npy"
+    table, features, usable = load_dataset(dataset, feat_file)
     features = features.astype("float32")
     labels = torch.tensor([EMOTIONS.index(e) if e in EMOTIONS else -1 for e in table["emotion"]])
     valences = torch.tensor(table["valence"].to_numpy(dtype="float32"))
     masks = {s: usable & (table["split"] == s).to_numpy() for s in ("train", "val", "test")}
+
+    if v2:
+        # Step 2: Sehr kurze 1-2-Wort-GoEmotions-Kommentare nur im Training ausfiltern (Testset bleibt exakt gleich!)
+        word_counts = table["text"].fillna("").astype(str).str.split().str.len().to_numpy()
+        too_short_go = (table["corpus"].to_numpy() == "goemotions") & (word_counts < 3)
+        masks["train"] = masks["train"] & ~too_short_go
 
     mean = features[masks["train"]].mean(axis=0)
     std = features[masks["train"]].std(axis=0) + 1e-6
@@ -132,6 +139,7 @@ def main(dataset: str, seeds: int) -> None:
         np.random.seed(seed)
         model = TextEmotionValenceNet(features.shape[1], len(EMOTIONS)).to(device)
         opt = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE, weight_decay=WEIGHT_DECAY)
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=MAX_EPOCHS)
         best_score, best_state, bad = -1.0, None, 0
 
         for epoch in range(MAX_EPOCHS):
@@ -145,6 +153,7 @@ def main(dataset: str, seeds: int) -> None:
                 opt.zero_grad()
                 loss.backward()
                 opt.step()
+            sched.step()
 
             logits_v, _ = predict_all(model, x_val)
             score = float(np.mean(list(per_corpus_uar(table, masks["val"], y_val, logits_v.argmax(1)).values())))
@@ -200,9 +209,11 @@ def main(dataset: str, seeds: int) -> None:
     torch.save({
         "states": states, "mean": mean, "std": std, "emotions": EMOTIONS,
         "temperature": temperature, "model_name": "roberta-base",
+        "feature_mode": "v2" if v2 else "v1",
     }, CHECKPOINT_DIR / "text_emotion.pt")
     save_results("text_emotion", {
-        "dataset": dataset, "backbone": "roberta-base", "seeds": seeds, "temperature": temperature,
+        "dataset": dataset, "backbone": "roberta-base", "feature_mode": "v2" if v2 else "v1",
+        "seeds": seeds, "temperature": temperature,
         "seed_test_uar_mean": float(np.mean(seed_test_uars)), "seed_test_uar_std": float(np.std(seed_test_uars)),
         "seed_corpus_uar_mean": float(np.mean(seed_corpus_means)), "seed_corpus_uar_std": float(np.std(seed_corpus_means)),
         "test_uar": test_uar, "test_uar_per_corpus": by_corpus, "valence_mae": valence_mae,
@@ -214,5 +225,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("dataset", nargs="?", default="text_combined")
     parser.add_argument("--seeds", type=int, default=5)
+    parser.add_argument("--v2", action="store_true", help="Nutzt v2-Features (3072 Dim + GoEmotions-Filter)")
     args = parser.parse_args()
-    main(args.dataset, args.seeds)
+    main(args.dataset, args.seeds, v2=args.v2)

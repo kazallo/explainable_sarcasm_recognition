@@ -1,0 +1,21 @@
+{
+  "dataset": "text_contrast",
+  "seeds": 5,
+  "temperature": 1.4468146878837613,
+  "seed_test_uar_mean": 0.8559405074365705,
+  "seed_test_uar_std": 0.002972054664453617,
+  "seed_corpus_uar_mean": 0.8558289744528278,
+  "seed_corpus_uar_std": 0.0029757332588232527,
+  "test_uar": 0.861411073615798,
+  "test_macro_f1": 0.8613750265581843,
+  "test_uar_per_corpus": {
+    "carer": 0.8802242609582058,
+    "dailydialog": 0.853015873015873,
+    "emocontext": 0.8911111111111112,
+    "goemotions": 0.820900900900901
+  },
+  "recall": {
+    "consistent": 0.8672665916760405,
+    "contrast": 0.8555555555555555
+  }
+}

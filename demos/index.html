@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Emotion- & Diskrepanz-Demo (Stimme + Text)</title>
+<title>Sarkasmus-Demo (Multi-Experten: Stimme + Text)</title>
 <style>
   :root {
     --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --border: #dcdcd6;
@@ -58,7 +58,7 @@
   #status { color: var(--muted); font-size: 0.9rem; margin-top: 12px; min-height: 1.3em; }
   #status.error { color: var(--danger); }
   .top-emo { font-size: 1.65rem; font-weight: 700; margin: 4px 0 12px; text-transform: capitalize; }
-  .bar-row { display: grid; grid-template-columns: 78px 1fr 54px; gap: 8px; align-items: center; margin: 7px 0; font-size: 0.92rem; }
+  .bar-row { display: grid; grid-template-columns: 110px 1fr 54px; gap: 8px; align-items: center; margin: 7px 0; font-size: 0.92rem; }
   .bar-bg { background: var(--bar-bg); border-radius: 6px; height: 13px; overflow: hidden; }
   .bar { background: var(--bar); height: 100%; width: 0; border-radius: 6px; transition: width 0.3s ease; }
   .bar.text-bar { background: var(--bar-text); }
@@ -82,37 +82,54 @@
   .hist-item.active { border-color: var(--accent); }
   .hist-emotion { font-weight: 600; text-transform: capitalize; }
   .del-btn { padding: 3px 8px; font-size: 0.8rem; border-radius: 6px; }
+  code { background: var(--bar-bg); padding: 2px 6px; border-radius: 4px; font-size: 0.84em; font-family: ui-monospace, Menlo, Consolas, monospace; }
   .hidden { display: none; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Stimm- & Text-Emotion Demo (inkl. Sprecher-Normierung & Diskrepanz)</h1>
+  <h1>Sarkasmus-Demo</h1>
   <p class="sub">
-    Kombiniert dein neustes <b>Stimm-Modell ohne MELD + mit Sprecher-Normierung (90,8 % UAR)</b> mit dem neuen
-    <b>reinen Text- & Valenz-Modell (`roberta-base`, 75,3 % UAR)</b> und automatischer englischer Spracherkennung (Whisper).
+    Erkennt Sarkasmus und Ironie in gesprochener englischer Sprache durch dein bestes <b>Stimm-Modell (90,8 % UAR)</b>,
+    <b>Text-Modell (roberta-base)</b>, 5 spezialisierte Experten (Prosodie/Deadpan, Hyperbel, Common Sense, Rhetorische Fragen, Gesprächskontext)
+    sowie ein erklärbares <b>Sarkasmus-Meta-MLP mit SHAP-Beiträgen</b>.
   </p>
-
-  <div class="card">
-    <label for="model">Stimm-Emotionsmodell auswählen</label>
-    <select id="model" disabled><option>Lade Modelle …</option></select>
-    <div class="meta" id="modelInfo"></div>
-  </div>
 
   <div class="card" id="spkCard">
     <div class="row-between">
       <div>
-        <strong>Sprecher-Profil (Live-Normierung)</strong>
+        <strong>Sprecher-Kalibrierung (Live-Normierung)</strong>
         <span class="badge" id="spkCount">0 Aufnahmen</span>
       </div>
-      <button id="resetSpk" class="sm" disabled>Profil zurücksetzen (neuer Sprecher)</button>
+      <div class="row">
+        <button id="calibToggleBtn" class="sm hidden">Kalibrierung anzeigen</button>
+        <button id="resetSpk" class="sm" disabled>Profil zurücksetzen (neuer Sprecher)</button>
+      </div>
     </div>
     <div class="meta" id="spkHint">
-      Schon ab der 1. Aufnahme aktiv (mit Bayes-Glättung). Nimm 2–4 kurze englische Sätze mit unterschiedlicher Betonung auf – alle bisherigen Aussagen werden dabei automatisch auf deine Stimme nachkalibriert!
+      Sprich einmalig 4 vorgegebene Sätze (je 1× Neutral, Joy, Anger, Sadness) ein, damit das Modell deine Stimme und dein Mikrofon optimal einmisst!
+    </div>
+
+    <div id="calibPanel" style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border);">
+      <div id="calibSteps" class="row" style="gap: 8px; margin-bottom: 10px;"></div>
+      <div id="calibActiveBox">
+        <div id="calibLabel" style="font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; font-weight: 600;"></div>
+        <div id="calibPrompt" class="quote" style="font-size: 1.02rem; font-style: normal; font-weight: 600; border-left-color: var(--accent);"></div>
+        <div class="row">
+          <button id="calibRecBtn" class="primary" disabled>Kalibrierungs-Satz aufnehmen</button>
+          <button id="calibSkipBtn" class="sm">Überspringen</button>
+          <span id="calibTimer" style="font-variant-numeric: tabular-nums; color: var(--muted); min-width: 4ch;">0:00</span>
+        </div>
+      </div>
+      <div id="calibDoneBox" class="hidden" style="padding: 10px 12px; border-radius: 8px; background: var(--ok-bg); border: 1px solid var(--ok-border); font-size: 0.9rem;">
+        ✅ <strong>Sprecher-Stimme voll kalibriert (4/4 Emotionen)!</strong> Du kannst jetzt unten beliebige Sätze und Sarkasmus testen.
+      </div>
     </div>
   </div>
 
   <div class="card">
+    <label for="contextInput">Vorkontext (optional – nur ausfüllen, wenn sich deine Aussage auf einen vorherigen Satz bezieht)</label>
+    <input id="contextInput" type="text" placeholder="Leer lassen für Einzel-Satz oder Vorkontext eintippen, z. B. 'My laptop just crashed and deleted my work!'" style="margin-bottom: 12px;">
     <label for="note">Englischer Satz (leer lassen = Whisper erkennt deinen gesprochenen Satz automatisch!)</label>
     <input id="note" type="text" placeholder="Leer lassen für Auto-Transkription oder Satz eintippen, z. B. 'Oh great, I just love waiting in line...'" style="margin-bottom: 12px;">
     <div class="row">
@@ -145,6 +162,50 @@
         <div class="meta" id="textMeta"></div>
       </div>
     </div>
+
+    <div class="grid-2" style="margin-top: 16px;">
+      <div class="card" id="expProsodyCard">
+        <label>3. Akustischer Vortragsstil (Prosodie-MLP)</label>
+        <div class="top-emo" id="expProsodyTop">–</div>
+        <div id="expProsodyBars"></div>
+        <div class="meta" id="expProsodyMeta"></div>
+      </div>
+
+      <div class="card" id="expContrastCard">
+        <label>4. Innerer Text-Kontrast (Satz-Bruch)</label>
+        <div class="top-emo" id="expContrastTop">–</div>
+        <div id="expContrastBars"></div>
+        <div class="meta" id="expContrastMeta"></div>
+      </div>
+
+      <div class="card" id="expHyperboleCard">
+        <label>5. Übertreibung / Hyperbel (MLP)</label>
+        <div class="top-emo" id="expHyperboleTop">–</div>
+        <div id="expHyperboleBars"></div>
+        <div class="meta" id="expHyperboleMeta"></div>
+      </div>
+
+      <div class="card" id="expCommonsenseCard">
+        <label>6. Weltwissen & Common Sense (LLM)</label>
+        <div class="top-emo" id="expCommonsenseTop">–</div>
+        <div id="expCommonsenseBars"></div>
+        <div class="meta" id="expCommonsenseMeta"></div>
+      </div>
+
+      <div class="card" id="expRhetoricalCard">
+        <label>7. Rhetorische Frage / Skepsis (MLP)</label>
+        <div class="top-emo" id="expRhetoricalTop">–</div>
+        <div id="expRhetoricalBars"></div>
+        <div class="meta" id="expRhetoricalMeta"></div>
+      </div>
+
+      <div class="card" id="expContextCard">
+        <label>8. Gesprächskontext-Kontrast (MLP)</label>
+        <div class="top-emo" id="expContextTop">–</div>
+        <div id="expContextBars"></div>
+        <div class="meta" id="expContextMeta"></div>
+      </div>
+    </div>
   </div>
 
   <div class="card hidden" id="historyCard">
@@ -159,7 +220,7 @@ const TARGET_SR = 16000;
 const MAX_SECONDS = 30;
 const $ = (id) => document.getElementById(id);
 const els = {
-  model: $("model"), info: $("modelInfo"), spkCount: $("spkCount"), spkHint: $("spkHint"),
+  spkCount: $("spkCount"), spkHint: $("spkHint"),
   resetSpk: $("resetSpk"), note: $("note"), rec: $("rec"), pick: $("pick"), textOnlyBtn: $("textOnlyBtn"),
   file: $("file"), timer: $("timer"), player: $("player"), status: $("status"),
   resultSection: $("resultSection"), discBanner: $("discBanner"),
@@ -169,9 +230,51 @@ const els = {
 };
 
 let models = [];
+let selectedModelId = "";
 let audioByClipId = new Map();
 let activeClipId = null;
 let recorder = null, stream = null, chunks = [], timerId = null, startedAt = 0;
+let isCalibratingRec = false;
+
+const CALIB_STEPS = [
+  { key: "neutral", label: "1. Neutral", hint: "ruhig & sachlich", text: "Today is Tuesday and the weather outside is mild." },
+  { key: "joy", label: "2. Joy (Freude)", hint: "fröhlich & begeistert", text: "Oh wow, I am so excited, this is the best news all week!" },
+  { key: "anger", label: "3. Anger (Ärger)", hint: "genervt & verärgert", text: "Are you kidding me? Why is this still not working?!" },
+  { key: "sadness", label: "4. Sadness (Traurigkeit)", hint: "niedergeschlagen & enttäuscht", text: "I feel really exhausted and honestly a bit disappointed today." },
+];
+let calibIndex = 0;
+
+function renderCalibration() {
+  const stepsEl = $("calibSteps");
+  const activeBox = $("calibActiveBox");
+  const doneBox = $("calibDoneBox");
+  const panel = $("calibPanel");
+  const toggleBtn = $("calibToggleBtn");
+  if (!stepsEl || !activeBox || !doneBox) return;
+
+  stepsEl.innerHTML = CALIB_STEPS.map((st, idx) => {
+    const done = idx < calibIndex;
+    const curr = idx === calibIndex;
+    const bg = done ? "var(--ok-bg)" : (curr ? "var(--badge-bg)" : "var(--bg)");
+    const col = done ? "var(--ok-border)" : (curr ? "var(--badge-text)" : "var(--muted)");
+    const border = done ? "var(--ok-border)" : (curr ? "var(--accent)" : "var(--border)");
+    const prefix = done ? "✓ " : (curr ? "● " : "");
+    return `<span class="badge" style="background:${bg}; color:${col}; border:1px solid ${border};">${prefix}${st.label}</span>`;
+  }).join("");
+
+  if (calibIndex >= CALIB_STEPS.length) {
+    activeBox.classList.add("hidden");
+    doneBox.classList.remove("hidden");
+    if (toggleBtn) toggleBtn.classList.add("hidden");
+    if (panel) panel.classList.remove("hidden");
+  } else {
+    const step = CALIB_STEPS[calibIndex];
+    activeBox.classList.remove("hidden");
+    doneBox.classList.add("hidden");
+    $("calibLabel").textContent = `Schritt ${calibIndex + 1} von 4 – ${step.label} (Bitte ${step.hint} vorlesen):`;
+    $("calibPrompt").textContent = `"${step.text}"`;
+  }
+}
 
 function setStatus(text, isError = false) {
   els.status.textContent = text;
@@ -208,33 +311,15 @@ async function loadModels() {
     setStatus("Server nicht erreichbar.", true);
     return;
   }
-  els.model.innerHTML = "";
   if (!models.length) {
-    els.model.innerHTML = "<option>Keine Checkpoints gefunden</option>";
+    setStatus("Keine Stimm-Checkpoints gefunden.", true);
     return;
   }
-  for (const m of models) {
-    const option = document.createElement("option");
-    option.value = m.id;
-    option.textContent = formatModelLabel(m);
-    els.model.appendChild(option);
-  }
-  els.model.disabled = false;
+  selectedModelId = models[0].id;
   els.rec.disabled = false;
   els.pick.disabled = false;
-  showModelInfo();
-}
-
-function showModelInfo() {
-  const m = models.find((x) => x.id === els.model.value);
-  if (!m) return;
-  const parts = [
-    `Merkmale: ${m.features.join(" + ")}`,
-    m.nomeld ? "Training: Ohne MELD" : "Training: Mit MELD",
-    m.speaker_norm ? "Sprecher-Normierung: Aktiv" : "Sprecher-Normierung: Aus",
-    `Temperatur T=${m.temperature}`,
-  ];
-  els.info.textContent = parts.join(" · ");
+  $("calibRecBtn").disabled = false;
+  renderCalibration();
 }
 
 function updateSpeakerBadge(count) {
@@ -251,41 +336,69 @@ function updateSpeakerBadge(count) {
   }
 }
 
-els.model.addEventListener("change", async () => {
-  showModelInfo();
-  if (audioByClipId.size > 0) await reclassifyAll();
-});
-
 els.resetSpk.addEventListener("click", async () => {
   await fetch("/api/speaker/reset", { method: "POST" });
   audioByClipId.clear();
   activeClipId = null;
+  calibIndex = 0;
+  $("calibPanel").classList.remove("hidden");
+  $("calibToggleBtn").classList.add("hidden");
+  renderCalibration();
   updateSpeakerBadge(0);
   els.resultSection.classList.add("hidden");
   els.historyCard.classList.add("hidden");
   els.player.classList.add("hidden");
-  setStatus("Sprecher-Profil wurde zurückgesetzt.");
+  setStatus("Sprecher-Profil & Kalibrierung wurden zurückgesetzt.");
+});
+
+$("calibSkipBtn").addEventListener("click", () => {
+  $("calibPanel").classList.add("hidden");
+  $("calibToggleBtn").classList.remove("hidden");
+});
+
+$("calibToggleBtn").addEventListener("click", () => {
+  $("calibPanel").classList.remove("hidden");
+  $("calibToggleBtn").classList.add("hidden");
 });
 
 els.textOnlyBtn.addEventListener("click", async () => {
   const text = els.note.value.trim();
+  const context = $("contextInput").value.trim();
   if (!text) {
     setStatus("Bitte gib oben zuerst einen englischen Satz ein, um das Text-Modell allein zu testen.", true);
     return;
   }
-  setStatus("Berechne wörtliche Text-Emotion & Valenz …");
+  setStatus("Berechne wörtliche Text-Emotion, Valenz & Text-Experten …");
   try {
     const response = await fetch("/api/text_only", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, context }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Fehler ${response.status}`);
-    els.discBanner.classList.add("hidden");
+
+    const hasClash = data.commonsense && data.commonsense.is_clash;
+    const hasHyp = data.hyperbole && data.hyperbole.is_hyperbolic;
+    if (hasClash || hasHyp) {
+      els.discBanner.className = "disc-banner medium";
+      let hint = "";
+      if (hasClash && hasHyp) hint = `Text enthält sowohl einen Situations-Widerspruch (${data.commonsense.summary}) als auch extreme Übertreibungen (${data.hyperbole.summary}). Hoher textbasierter Sarkasmus-Verdacht!`;
+      else if (hasClash) hint = `Text enthält einen Situations-Widerspruch: ${data.commonsense.summary}`;
+      else hint = `Text enthält sprachliche Übertreibung: ${data.hyperbole.summary}`;
+      els.discBanner.innerHTML = `
+        <div style="margin-bottom:4px;"><strong style="font-size:1.02rem;">⚠️ Text-Ironie-Hinweis</strong></div>
+        <div style="line-height:1.45; font-size:0.92rem;">${hint} <br><em style="color:var(--muted); font-size:0.85rem;">(Nimm den Satz per Mikrofon auf, um zu prüfen, ob die Stimme deadpan oder theatralisch klingt!)</em></div>
+      `;
+      els.discBanner.classList.remove("hidden");
+    } else {
+      els.discBanner.classList.add("hidden");
+    }
+
     els.voiceTop.textContent = "– (Nur Text getestet)";
     els.voiceBars.innerHTML = "";
-    els.voiceMeta.textContent = "Nimm einen Satz per Mikrofon auf, um auch die Stimm-Emotion zu vergleichen.";
+    els.voiceMeta.textContent = "Nimm einen Satz per Mikrofon auf, um auch die Stimm-Emotion und Prosodie zu vergleichen.";
+    renderExpertCard("expProsody", null, "Nur Text getestet (für Prosodie Audio aufnehmen).", false);
     renderTextBox(data);
     els.resultSection.classList.remove("hidden");
     setStatus("");
@@ -300,7 +413,8 @@ function formatTime(seconds) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-async function startRecording() {
+async function startRecording(forCalibration = false) {
+  isCalibratingRec = forCalibration;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -314,20 +428,30 @@ async function startRecording() {
   recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
   recorder.onstop = async () => {
     stream.getTracks().forEach((track) => track.stop());
-    await handleBlob(new Blob(chunks, { type: recorder.mimeType }));
+    await handleBlob(new Blob(chunks, { type: recorder.mimeType }), isCalibratingRec);
   };
   recorder.start();
   startedAt = performance.now();
+  const activeTimer = forCalibration ? $("calibTimer") : els.timer;
   timerId = setInterval(() => {
     const seconds = (performance.now() - startedAt) / 1000;
-    els.timer.textContent = formatTime(seconds);
+    activeTimer.textContent = formatTime(seconds);
     if (seconds >= MAX_SECONDS) stopRecording();
   }, 200);
-  els.rec.textContent = "Aufnahme beenden";
-  els.rec.classList.remove("primary");
-  els.rec.classList.add("recording");
+  if (forCalibration) {
+    const cBtn = $("calibRecBtn");
+    cBtn.textContent = "Aufnahme beenden";
+    cBtn.classList.remove("primary");
+    cBtn.classList.add("recording");
+    els.rec.disabled = true;
+  } else {
+    els.rec.textContent = "Aufnahme beenden";
+    els.rec.classList.remove("primary");
+    els.rec.classList.add("recording");
+    $("calibRecBtn").disabled = true;
+  }
   els.pick.disabled = true;
-  setStatus("Aufnahme läuft …");
+  setStatus(forCalibration ? "Kalibrierungs-Aufnahme läuft …" : "Aufnahme läuft …");
 }
 
 function stopRecording() {
@@ -337,12 +461,23 @@ function stopRecording() {
   els.rec.textContent = "Aufnahme starten";
   els.rec.classList.remove("recording");
   els.rec.classList.add("primary");
+  els.rec.disabled = false;
+  const cBtn = $("calibRecBtn");
+  cBtn.textContent = "Kalibrierungs-Satz aufnehmen";
+  cBtn.classList.remove("recording");
+  cBtn.classList.add("primary");
+  cBtn.disabled = false;
   els.pick.disabled = false;
 }
 
 els.rec.addEventListener("click", () => {
   if (recorder && recorder.state === "recording") stopRecording();
-  else startRecording();
+  else startRecording(false);
+});
+
+$("calibRecBtn").addEventListener("click", () => {
+  if (recorder && recorder.state === "recording") stopRecording();
+  else startRecording(true);
 });
 
 els.pick.addEventListener("click", () => els.file.click());
@@ -398,7 +533,7 @@ function encodeWav(samples, sampleRate) {
 }
 
 // ---------------------------------------------------------------- Klassifikation & Sprecher-Profil
-async function handleBlob(blob) {
+async function handleBlob(blob, forCalibration = false) {
   setStatus("Wandle Audio in 16 kHz WAV um …");
   let wav;
   try {
@@ -410,16 +545,22 @@ async function handleBlob(blob) {
   const url = URL.createObjectURL(wav);
   els.player.src = url;
   els.player.classList.remove("hidden");
-  await classifyNewClip(wav, url);
+  await classifyNewClip(wav, url, forCalibration);
 }
 
-async function classifyNewClip(wav, audioUrl) {
-  if (!els.model.value || !models.length) return;
-  const note = els.note.value.trim();
-  setStatus("Berechne Stimm-Merkmale + Whisper-Transkription + Text-Emotion (beim 1. Mal werden die Modelle geladen) …");
+async function classifyNewClip(wav, audioUrl, forCalibration = false) {
+  if (!selectedModelId || !models.length) return;
+  const step = forCalibration && calibIndex < CALIB_STEPS.length ? CALIB_STEPS[calibIndex] : null;
+  const note = step ? step.text : els.note.value.trim();
+  setStatus("Berechne Stimm-Merkmale + Experten + Sarkasmus-Synthese …");
   els.rec.disabled = true;
+  $("calibRecBtn").disabled = true;
   try {
-    const q = new URLSearchParams({ model: els.model.value, name: note });
+    const params = { model: selectedModelId, name: note };
+    const contextVal = $("contextInput").value.trim();
+    if (step) params.calibration = "1";
+    else if (contextVal) params.context = contextVal;
+    const q = new URLSearchParams(params);
     const response = await fetch(`/api/classify?${q}`, {
       method: "POST",
       headers: { "Content-Type": "audio/wav" },
@@ -427,11 +568,16 @@ async function classifyNewClip(wav, audioUrl) {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Fehler ${response.status}`);
-    els.note.value = "";
+    if (!step) els.note.value = "";
     const latest = data.history[data.history.length - 1];
     audioByClipId.set(latest.id, audioUrl);
     activeClipId = latest.id;
     updateSpeakerBadge(data.speaker_clips);
+    if (step) {
+      calibIndex += 1;
+      $("calibTimer").textContent = "0:00";
+      renderCalibration();
+    }
     renderClipResult(latest, data.compute_seconds, data.speaker_clips);
     renderHistory(data.history);
     setStatus("");
@@ -439,14 +585,15 @@ async function classifyNewClip(wav, audioUrl) {
     setStatus(error.message, true);
   } finally {
     els.rec.disabled = false;
+    $("calibRecBtn").disabled = false;
   }
 }
 
 async function reclassifyAll() {
-  if (!els.model.value) return;
+  if (!selectedModelId) return;
   setStatus("Berechne alle Aussagen mit dem gewählten Modell neu …");
   try {
-    const response = await fetch(`/api/reclassify?model=${encodeURIComponent(els.model.value)}`, { method: "POST" });
+    const response = await fetch(`/api/reclassify?model=${encodeURIComponent(selectedModelId)}`, { method: "POST" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Fehler ${response.status}`);
     updateSpeakerBadge(data.speaker_clips);
@@ -464,7 +611,7 @@ async function reclassifyAll() {
 
 async function deleteClip(id, event) {
   event.stopPropagation();
-  const response = await fetch(`/api/speaker/delete/${id}?model=${encodeURIComponent(els.model.value)}`, { method: "POST" });
+  const response = await fetch(`/api/speaker/delete/${id}?model=${encodeURIComponent(selectedModelId)}`, { method: "POST" });
   const data = await response.json();
   audioByClipId.delete(id);
   updateSpeakerBadge(data.speaker_clips);
@@ -502,12 +649,35 @@ function fillBars(container, probs, isText = false) {
   }
 }
 
+function renderExpertCard(prefix, probs, metaHtml, isText = true) {
+  const topEl = $(`${prefix}Top`);
+  const barsEl = $(`${prefix}Bars`);
+  const metaEl = $(`${prefix}Meta`);
+  if (!topEl || !barsEl || !metaEl) return;
+  if (!probs) {
+    topEl.textContent = "–";
+    barsEl.innerHTML = "";
+    metaEl.innerHTML = metaHtml || "Keine Daten";
+    return;
+  }
+  const entries = Object.entries(probs).sort((a, b) => b[1] - a[1]);
+  const [bestLabel, bestP] = entries[0];
+  topEl.textContent = `${bestLabel} (${(bestP * 100).toFixed(1)} %)`;
+  fillBars(barsEl, probs, isText);
+  metaEl.innerHTML = metaHtml || "";
+}
+
 function renderTextBox(textRes) {
   if (!textRes) {
     els.transcriptBox.classList.add("hidden");
     els.textTop.textContent = "Kein Text erkannt";
     els.textBars.innerHTML = "";
     els.textMeta.textContent = "";
+    renderExpertCard("expContrast", null, "Kein Text erkannt.", true);
+    renderExpertCard("expHyperbole", null, "Kein Text erkannt.", true);
+    renderExpertCard("expCommonsense", null, "Kein Text erkannt.", true);
+    renderExpertCard("expRhetorical", null, "Kein Text erkannt.", true);
+    renderExpertCard("expContext", null, "Kein Text erkannt.", true);
     return;
   }
   els.transcriptBox.textContent = `"${textRes.text}"`;
@@ -517,6 +687,59 @@ function renderTextBox(textRes) {
   fillBars(els.textBars, textRes.probs, true);
   const valSign = textRes.valence >= 0 ? `+${textRes.valence.toFixed(2)}` : textRes.valence.toFixed(2);
   els.textMeta.textContent = `Text-Valenz: ${valSign} (Skala -1 negativ bis +1 positiv)`;
+
+  // 4. Innerer Text-Kontrast (Satz-Bruch)
+  if (textRes.contrast) {
+    const c = textRes.contrast;
+    const p1 = c.part_1, p2 = c.part_2;
+    const v1 = p1.valence >= 0 ? `+${p1.valence.toFixed(2)}` : p1.valence.toFixed(2);
+    const v2 = p2.valence >= 0 ? `+${p2.valence.toFixed(2)}` : p2.valence.toFixed(2);
+    const cMeta = `<b>Teil 1:</b> "${p1.text}" (${p1.top}, ${v1})<br><b>Teil 2:</b> "${p2.text}" (${p2.top}, ${v2})<br>ΔValenz = ${c.valence_jump.toFixed(2)}`;
+    renderExpertCard("expContrast", c.probs, cMeta, true);
+  } else {
+    renderExpertCard("expContrast", null, "Satz wurde nicht in zwei Teile gesplittet.", true);
+  }
+
+  // 5. Übertreibung / Hyperbel
+  if (textRes.hyperbole) {
+    const hyp = textRes.hyperbole;
+    const hScore = Number(hyp.hyperbole_score || 0);
+    const hProbs = { normal: Math.max(0, 1 - hScore), hyperbolic: Math.min(1, hScore) };
+    const markers = (hyp.markers && hyp.markers.length)
+      ? `<b>Signalwörter:</b> ${hyp.markers.map((m) => `<code>${m}</code>`).join(", ")}<br>`
+      : "";
+    renderExpertCard("expHyperbole", hProbs, `${markers}${hyp.summary || ""}`, true);
+  }
+
+  // 6. Alltags-Widerspruch / Common Sense
+  if (textRes.commonsense) {
+    const cs = textRes.commonsense;
+    const csScore = Number(cs.clash_score || 0);
+    const csProbs = { consistent: Math.max(0, 1 - csScore), incongruent: Math.min(1, csScore) };
+    let csMeta = cs.summary || "Kein Alltags-Widerspruch erkannt.";
+    if (cs.situations && cs.situations.length) {
+      csMeta = `<b>Situation:</b> ${cs.situations.map((s) => `<code>${s}</code>`).join(", ")} · <b>Haltung:</b> ${cs.positive_attitudes.map((a) => `<code>${a}</code>`).join(", ")}`;
+    }
+    renderExpertCard("expCommonsense", csProbs, csMeta, true);
+  }
+
+  // 7. Rhetorische Frage / Skepsis
+  if (textRes.rhetorical) {
+    const rh = textRes.rhetorical;
+    const rScore = Number(rh.rhetorical_score || 0);
+    const rProbs = { normal: Math.max(0, 1 - rScore), rhetorical: Math.min(1, rScore) };
+    renderExpertCard("expRhetorical", rProbs, rh.summary || "Keine rhetorische Frage erkannt.", true);
+  }
+
+  // 8. Gesprächskontext-Kontrast
+  if (textRes.context_contrast && textRes.context_contrast.prev_text) {
+    const cx = textRes.context_contrast;
+    const cxScore = Number(cx.context_score || 0);
+    const cxProbs = { consistent_reply: Math.max(0, 1 - cxScore), ironic_contrast: Math.min(1, cxScore) };
+    renderExpertCard("expContext", cxProbs, `<b>Vorkontext:</b> "${cx.prev_text}"`, true);
+  } else {
+    renderExpertCard("expContext", { consistent_reply: 1.0, ironic_contrast: 0.0 }, "Kein Vorkontext angegeben (optional oben eintippbar).", true);
+  }
 }
 
 function renderClipResult(clip, computeSeconds, spkCount) {
@@ -531,13 +754,73 @@ function renderClipResult(clip, computeSeconds, spkCount) {
     `Stimm-Valenz: ${vSign} · Arousal: ${(vad.arousal * 100).toFixed(0)} % · Dominanz: ${(vad.dominance * 100).toFixed(0)} % · ` +
     `${spkCount} Aufnahme(n) im Profil${timeInfo}`;
 
+  // 3. Prosodie-Stil-Karte (Deadpan / Natural / Theatrical)
+  if (clip.prosody_style) {
+    const ps = clip.prosody_style;
+    const psProbs = {
+      deadpan: Number(ps.deadpan_score || 0),
+      natural: Number(ps.natural_score || 0),
+      theatrical: Number(ps.theatrical_score || 0),
+    };
+    renderExpertCard("expProsody", psProbs, ps.summary, false);
+  } else {
+    renderExpertCard("expProsody", null, "Keine Prosodie-Daten vorhanden.", false);
+  }
+
   renderTextBox(clip.text_result);
 
   if (clip.discrepancy) {
-    els.discBanner.className = `disc-banner ${clip.discrepancy.level}`;
-    const gap = clip.discrepancy.valence_gap;
+    const d = clip.discrepancy;
+    els.discBanner.className = `disc-banner ${d.level}`;
+    const gap = d.valence_gap;
     const gapStr = gap >= 0 ? `+${gap.toFixed(2)}` : gap.toFixed(2);
-    els.discBanner.innerHTML = `<strong>Diskrepanz-Check (Text vs. Stimme, ΔValenz = ${gapStr}):</strong> ${clip.discrepancy.summary}`;
+    const pIrony = d.irony_prob !== undefined ? d.irony_prob : 0;
+    const badgeColor = d.level === "high" ? "var(--danger)" : (d.level === "medium" ? "var(--warn-border)" : "var(--ok-border)");
+    const badgeBg = d.level === "high" ? "var(--warn-bg)" : (d.level === "medium" ? "var(--warn-bg)" : "var(--ok-bg)");
+    const icon = d.level === "high" ? "🚨" : (d.level === "medium" ? "⚠️" : "✓");
+
+    let shapHtml = "";
+    if (d.shap && d.shap.length) {
+      const topShap = d.shap.filter((s) => Math.abs(s.impact) >= 0.5).slice(0, 6);
+      if (topShap.length) {
+        const maxAbs = Math.max(...topShap.map((s) => Math.abs(s.impact)), 10);
+        const rows = topShap.map((s) => {
+          const isPos = s.impact >= 0;
+          const sign = isPos ? `+${s.impact.toFixed(1)}` : s.impact.toFixed(1);
+          const w = Math.min(100, Math.round((Math.abs(s.impact) / maxAbs) * 100));
+          const col = isPos ? "var(--danger)" : "var(--ok-border)";
+          return `
+            <div style="display:grid; grid-template-columns: 230px 1fr 62px; gap:8px; align-items:center; font-size:0.8rem; margin:3px 0;">
+              <span style="color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${s.name}</span>
+              <div style="background:var(--bar-bg); height:8px; border-radius:4px; overflow:hidden;">
+                <div style="width:${w}%; height:100%; background:${col}; border-radius:4px;"></div>
+              </div>
+              <span style="text-align:right; font-weight:600; color:${col}; font-variant-numeric:tabular-nums;">${sign} %</span>
+            </div>`;
+        }).join("");
+        shapHtml = `
+          <div style="margin-top:10px; padding-top:8px; border-top:1px dashed var(--border);">
+            <div style="font-size:0.78rem; color:var(--muted); margin-bottom:4px; font-weight:600;">
+              SHAP-Erklärung (Welcher Experte wie stark zum Sarkasmus-Urteil beigetragen hat):
+            </div>
+            ${rows}
+          </div>`;
+      }
+    }
+
+    els.discBanner.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+        <div>
+          <strong style="font-size:1.02rem;">Multi-Experten Sarkasmus-Synthese</strong>
+          <span style="color:var(--muted); font-size:0.85rem; margin-left:6px;">(ΔValenz = ${gapStr})</span>
+        </div>
+        <span class="badge" style="font-size:0.85rem; padding:4px 10px; background:${badgeBg}; color:${badgeColor}; border:1px solid ${badgeColor}; font-weight:700;">
+          ${icon} Sarkasmus-Score: ${pIrony} %
+        </span>
+      </div>
+      <div style="line-height:1.45; font-size:0.92rem;">${d.summary}</div>
+      ${shapHtml}
+    `;
     els.discBanner.classList.remove("hidden");
   } else {
     els.discBanner.classList.add("hidden");
@@ -564,9 +847,22 @@ function renderHistory(history) {
     const txtInfo = item.text_result ? ` | Text: ${item.text_result.top} (${(item.text_result.probs[item.text_result.top] * 100).toFixed(0)}%)` : "";
     emo.textContent = `Stimme: ${item.top} (${bestP}%)${txtInfo}`;
     const sub = document.createElement("span");
-    sub.style.color = "var(--muted)";
     sub.style.fontSize = "0.8rem";
-    sub.textContent = item.discrepancy && item.discrepancy.level !== "low" ? "⚠️ Diskrepanz" : "✓ Konsistent";
+    const disc = item.discrepancy;
+    if (disc && disc.irony_prob >= 60) {
+      sub.textContent = `🚨 ${disc.irony_prob} % Sarkasmus`;
+      sub.style.color = "var(--danger)";
+      sub.style.fontWeight = "600";
+    } else if (disc && disc.irony_prob >= 30) {
+      sub.textContent = `⚠️ ${disc.irony_prob} % Mögliche Ironie`;
+      sub.style.color = "var(--warn-border)";
+    } else if (disc) {
+      sub.textContent = `✓ ${disc.irony_prob} % Konsistent`;
+      sub.style.color = "var(--muted)";
+    } else {
+      sub.textContent = "–";
+      sub.style.color = "var(--muted)";
+    }
     const del = document.createElement("button");
     del.className = "del-btn";
     del.textContent = "×";

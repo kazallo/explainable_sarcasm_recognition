@@ -1,0 +1,20 @@
+{
+  "dataset": "text_combined",
+  "backbone": "roberta-base-finetuned",
+  "epochs": 3,
+  "temperature": 1.0723507489285686,
+  "test_uar": 0.8200571504225191,
+  "test_uar_per_corpus": {
+    "carer": 0.946459115957427,
+    "dailydialog": 0.7609729856880127,
+    "emocontext": 0.7769508680074882,
+    "goemotions": 0.7826139550371222
+  },
+  "valence_mae": 0.26884639263153076,
+  "recall": {
+    "anger": 0.8380603842634949,
+    "joy": 0.8856589147286822,
+    "neutral": 0.7069822175732218,
+    "sadness": 0.8495270851246776
+  }
+}

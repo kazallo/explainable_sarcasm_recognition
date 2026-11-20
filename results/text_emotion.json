@@ -1,24 +1,25 @@
 {
   "dataset": "text_combined",
   "backbone": "roberta-base",
+  "feature_mode": "v2",
   "seeds": 5,
-  "temperature": 0.9392130687135566,
-  "seed_test_uar_mean": 0.7405193793825444,
-  "seed_test_uar_std": 0.0025765601265320378,
-  "seed_corpus_uar_mean": 0.7382351507373064,
-  "seed_corpus_uar_std": 0.002734624508290026,
-  "test_uar": 0.7533639082187813,
+  "temperature": 0.9943629640397137,
+  "seed_test_uar_mean": 0.7379609866222436,
+  "seed_test_uar_std": 0.006692328429622399,
+  "seed_corpus_uar_mean": 0.7403371963446502,
+  "seed_corpus_uar_std": 0.0015745681884001832,
+  "test_uar": 0.7524003842779788,
   "test_uar_per_corpus": {
-    "carer": 0.7608527072801169,
-    "dailydialog": 0.7447593487121233,
-    "emocontext": 0.7721315817788432,
-    "goemotions": 0.7170357792782391
+    "carer": 0.7732124802861852,
+    "dailydialog": 0.7496070908961046,
+    "emocontext": 0.7790578449366876,
+    "goemotions": 0.7120378417343735
   },
-  "valence_mae": 0.32880109548568726,
+  "valence_mae": 0.3200615644454956,
   "recall": {
-    "anger": 0.7419945105215004,
-    "joy": 0.7988372093023256,
-    "neutral": 0.725418410041841,
-    "sadness": 0.7472055030094583
+    "anger": 0.7593778591033852,
+    "joy": 0.8112403100775194,
+    "neutral": 0.7175732217573222,
+    "sadness": 0.7214101461736887
   }
 }

@@ -67,10 +67,15 @@ class EmotionModel(nn.Module):
 
     def __init__(self, model_name: str) -> None:
         super().__init__()
-        config = AutoConfig.from_pretrained(model_name)
+        try:
+            config = AutoConfig.from_pretrained(model_name, local_files_only=True)
+            weights_path = hf_hub_download(model_name, "model.safetensors", local_files_only=True)
+        except Exception:
+            config = AutoConfig.from_pretrained(model_name)
+            weights_path = hf_hub_download(model_name, "model.safetensors")
         self.wav2vec2 = Wav2Vec2Model(config)
         self.classifier = RegressionHead(config)
-        state = load_file(hf_hub_download(model_name, "model.safetensors"))
+        state = load_file(weights_path)
         self.load_state_dict(state, strict=False)
 
     def forward(self, input_values: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
