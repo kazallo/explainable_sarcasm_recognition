@@ -222,6 +222,7 @@ __marimo__/
 # Projekt: Daten, berechnete Merkmale und trainierte Modelle gehören nicht ins Repository
 data/
 checkpoints/
+*.tar.gz
 .DS_Store
 key
 key.pub

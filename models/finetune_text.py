@@ -113,7 +113,13 @@ def evaluate(model: nn.Module, loader: DataLoader, device: str) -> tuple[np.ndar
     return np.concatenate(all_logits, axis=0), np.concatenate(all_vals, axis=0)
 
 
-def main(dataset: str, epochs: int) -> None:
+def main(
+    dataset: str,
+    epochs: int,
+    model_name: str = MODEL_NAME,
+    batch_size: int = BATCH_SIZE,
+    freeze_layers: int | None = None,
+) -> None:
     torch.manual_seed(SEED)
     np.random.seed(SEED)
 
@@ -121,8 +127,8 @@ def main(dataset: str, epochs: int) -> None:
     usable = table["emotion"].isin(EMOTIONS).to_numpy()
     masks = {s: usable & (table["split"] == s).to_numpy() for s in ("train", "val", "test")}
 
-    print(f"Tokenisiere {int(usable.sum())} Sätze (max_len={MAX_LEN}) …", flush=True)
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+    print(f"Tokenisiere {int(usable.sum())} Sätze mit {model_name} (max_len={MAX_LEN}) …", flush=True)
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
     texts = table["text"].fillna("").astype(str).tolist()
     enc_all = tokenizer(texts, truncation=True, max_length=MAX_LEN, padding=False)
     all_encodings = [
@@ -148,18 +154,19 @@ def main(dataset: str, epochs: int) -> None:
     ds_va = TextDataset([all_encodings[i] for i in va_idx], labels[va_idx], valences[va_idx])
     ds_te = TextDataset([all_encodings[i] for i in te_idx], labels[te_idx], valences[te_idx])
 
-    dl_tr = DataLoader(ds_tr, batch_size=BATCH_SIZE, sampler=sampler, collate_fn=collate_fn)
+    dl_tr = DataLoader(ds_tr, batch_size=batch_size, sampler=sampler, collate_fn=collate_fn)
     dl_va = DataLoader(ds_va, batch_size=128, shuffle=False, collate_fn=collate_fn)
     dl_te = DataLoader(ds_te, batch_size=128, shuffle=False, collate_fn=collate_fn)
 
     device = get_device()
-    print(f"Starte End-to-End Fine-Tuning auf {device} ({epochs} Epochen, {len(ds_tr)} Train / {len(ds_va)} Val / {len(ds_te)} Test)", flush=True)
+    print(f"Starte End-to-End Fine-Tuning ({model_name}) auf {device} ({epochs} Epochen, bs={batch_size}, {len(ds_tr)} Train / {len(ds_va)} Val / {len(ds_te)} Test)", flush=True)
 
-    model = RobertaEmotionValenceModel(MODEL_NAME, len(EMOTIONS)).to(device)
-    # Unterste 6 Transformer-Schichten + Embeddings einfrieren -> doppelt so schnell & weniger Overfitting
+    model = RobertaEmotionValenceModel(model_name, len(EMOTIONS)).to(device)
+    # Untere Transformer-Schichten + Embeddings einfrieren -> schneller & weniger Overfitting
     for p in model.encoder.embeddings.parameters():
         p.requires_grad = False
-    for layer in model.encoder.encoder.layer[:6]:
+    n_freeze = freeze_layers if freeze_layers is not None else (len(model.encoder.encoder.layer) // 2)
+    for layer in model.encoder.encoder.layer[:n_freeze]:
         for p in layer.parameters():
             p.requires_grad = False
 
@@ -274,8 +281,9 @@ def main(dataset: str, epochs: int) -> None:
 
     save_results("text_emotion_ft", {
         "dataset": dataset,
-        "backbone": "roberta-base-finetuned",
+        "backbone": f"{model_name}-finetuned",
         "epochs": epochs,
+        "batch_size": batch_size,
         "temperature": float(temperature),
         "test_uar": test_uar,
         "test_uar_per_corpus": by_corpus,
@@ -288,5 +296,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("dataset", nargs="?", default="text_combined")
     parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--model", type=str, default=MODEL_NAME, help="HuggingFace-Backbone, z. B. roberta-large oder microsoft/deberta-v3-large")
+    parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--freeze-layers", type=int, default=None)
     args = parser.parse_args()
-    main(args.dataset, args.epochs)
+    bs = args.batch_size if args.batch_size is not None else (32 if "large" in args.model.lower() else BATCH_SIZE)
+    main(args.dataset, args.epochs, model_name=args.model, batch_size=bs, freeze_layers=args.freeze_layers)

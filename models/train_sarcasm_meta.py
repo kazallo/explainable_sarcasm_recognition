@@ -31,7 +31,6 @@ sys.path.insert(0, str(ROOT / "demos"))
 sys.path.insert(0, str(ROOT / "models"))
 sys.path.insert(0, str(ROOT / "features"))
 
-from audio import SAMPLE_RATE, load_audio  # noqa: E402
 from common import CHECKPOINT_DIR, DATA_DIR, SEED, get_device, save_results  # noqa: E402
 from expert_llm_commonsense import analyze_commonsense_llm, analyze_commonsense_llm_batch  # noqa: E402
 from train_best import calibrate_temperature, softmax_np  # noqa: E402
@@ -88,6 +87,8 @@ def predict_mlp_expert(expert: dict, vec: np.ndarray) -> np.ndarray:
 
 
 def decode_audio_bytes(raw_bytes: bytes) -> np.ndarray:
+    from audio import SAMPLE_RATE
+
     data, sr = sf.read(io.BytesIO(raw_bytes), dtype="float32")
     if data.ndim == 2:
         data = data.mean(axis=1)
@@ -186,6 +187,8 @@ def main(use_full: bool = False) -> None:
             partial_path.unlink()
         print(f"Gecacht: {cache_llm_npz} (in {time.perf_counter() - t_llm:.1f} s)")
     else:
+        from audio import SAMPLE_RATE, load_audio
+
         if use_full:
             with open(DATA_DIR / "mustard_sarcasm.json") as f:
                 meta = json.load(f)
