@@ -1,20 +1,21 @@
 {
   "dataset": "text_combined",
-  "backbone": "roberta-base-finetuned",
-  "epochs": 3,
-  "temperature": 1.0723507489285686,
-  "test_uar": 0.8200571504225191,
+  "backbone": "roberta-large-finetuned",
+  "epochs": 4,
+  "batch_size": 32,
+  "temperature": 1.0194376186442387,
+  "test_uar": 0.8074046465676659,
   "test_uar_per_corpus": {
-    "carer": 0.946459115957427,
-    "dailydialog": 0.7609729856880127,
-    "emocontext": 0.7769508680074882,
-    "goemotions": 0.7826139550371222
+    "carer": 0.9394179619545556,
+    "dailydialog": 0.7569758612614887,
+    "emocontext": 0.7814334676112691,
+    "goemotions": 0.7720671800394802
   },
-  "valence_mae": 0.26884639263153076,
+  "valence_mae": 0.3011378049850464,
   "recall": {
-    "anger": 0.8380603842634949,
-    "joy": 0.8856589147286822,
-    "neutral": 0.7069822175732218,
-    "sadness": 0.8495270851246776
+    "anger": 0.859103385178408,
+    "joy": 0.85,
+    "neutral": 0.6967834728033473,
+    "sadness": 0.823731728288908
   }
 }
