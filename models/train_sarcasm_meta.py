@@ -147,8 +147,6 @@ def train_meta_fold(
 
 
 def main(use_full: bool = False) -> None:
-    import audio_demo as demo  # Lazy-Import, damit kein zirkulärer Import entsteht
-
     cache_llm_npz = DATA_DIR / "mustard_full_meta_features_llm.npz"
     cache_npz = DATA_DIR / "mustard_full_meta_features.npz"
     if use_full and cache_llm_npz.exists():
@@ -187,6 +185,7 @@ def main(use_full: bool = False) -> None:
             partial_path.unlink()
         print(f"Gecacht: {cache_llm_npz} (in {time.perf_counter() - t_llm:.1f} s)")
     else:
+        import audio_demo as demo  # Lazy-Import, damit kein zirkulärer Import entsteht
         from audio import SAMPLE_RATE, load_audio
 
         if use_full:
