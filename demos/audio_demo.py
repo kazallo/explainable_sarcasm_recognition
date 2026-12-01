@@ -33,12 +33,12 @@ from transformers import (
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKPOINT_DIR = ROOT / "checkpoints"
-sys.path.extend([str(ROOT / "data_preprocessing"), str(ROOT / "models"), str(ROOT / "features")])
+sys.path.extend([str(ROOT / "data_preprocessing"), str(ROOT / "Data_Preprocessing"), str(ROOT / "models"), str(ROOT / "features")])
 
 from audio import SAMPLE_RATE, load_audio  # noqa: E402
 from build_text_contrast_csv import split_into_two_parts  # noqa: E402
 from extract_audeering import MODEL_NAME as AUDEERING_NAME, EmotionModel, embed_one as embed_audeering  # noqa: E402
-from extract_prosody import extract_prosody  # noqa: E402
+from extract_prosody import extract_prosody, extract_prosody_contour  # noqa: E402
 from extract_text_contrast import build_contrast_features  # noqa: E402
 from extract_text_v2 import pool_roberta_v2  # noqa: E402
 from train_best import FusionNet, softmax_np  # noqa: E402
@@ -53,7 +53,6 @@ from expert_llm_commonsense import analyze_commonsense_llm, get_llm_commonsense 
 from train_prosody_style import ProsodyStyleMLP  # noqa: E402
 from train_hyperbole import HyperboleMLP  # noqa: E402
 from train_rhetorical import RhetoricalMLP  # noqa: E402
-from train_context_contrast import ContextContrastMLP, build_context_features  # noqa: E402
 from train_sarcasm_meta import SarcasmMetaMLP  # noqa: E402
 
 ENCODERS = {
@@ -212,11 +211,10 @@ def get_text_bundle() -> dict | None:
         }
     text_bundle["hyperbole"] = load_mlp_expert(CHECKPOINT_DIR / "text_hyperbole.pt", HyperboleMLP)
     text_bundle["rhetorical"] = load_mlp_expert(CHECKPOINT_DIR / "text_rhetorical.pt", RhetoricalMLP)
-    text_bundle["context_contrast"] = load_mlp_expert(CHECKPOINT_DIR / "context_contrast.pt", ContextContrastMLP)
 
     ft_dir = CHECKPOINT_DIR / "text_emotion_ft"
     if (ft_dir / "heads.pt").exists() and (ft_dir / "encoder").exists():
-        print(f"Lade feinabgestimmtes Text-Emotionsmodell (82,0 % UAR) auf {dev} …", flush=True)
+        print(f"Lade feinabgestimmtes Text-Emotionsmodell (roberta-large) auf {dev} …", flush=True)
         ft_model = RobertaEmotionValenceModel(str(ft_dir / "encoder"), len(emotions)).to(dev)
         h_ckpt = torch.load(ft_dir / "heads.pt", map_location=dev, weights_only=False)
         ft_model.head_trunk.load_state_dict(h_ckpt["head_trunk"])
@@ -262,24 +260,27 @@ def predict_mlp_expert(expert: dict, vec: np.ndarray) -> np.ndarray:
 
 
 SHAP_GROUPS = [
-    ("Valenz-Lücke (Stimme vs. Text)", [25, 26, 27]),
+    ("Valenz-Lücke (Stimme vs. Text)", [24, 25, 26]),
     ("Stimm-Emotion & Tonfall", [0, 1, 2, 3, 4, 5, 6]),
     ("Text-Emotion & Valenz", [7, 8, 9, 10, 11]),
     ("Prosodie-Stil (Deadpan/Theatralisch)", [14, 15, 16]),
-    ("Stimmqualität & Tempo (HNR/Jitter)", [21, 22, 23, 24]),
+    ("Stimmqualität & Tempo (HNR/Jitter)", [20, 21, 22, 23]),
+    ("Stimmverlauf (Satzanfang vs. Ende)", [27, 28, 29, 30, 31, 32]),
     ("Übertreibung (Hyperbel)", [17]),
     ("Alltags-Widerspruch (Common Sense)", [18]),
     ("Rhetorische Frage", [19]),
-    ("Gesprächskontext-Kontrast", [20]),
     ("Innerer Text-Bruch", [12, 13]),
+    ("Stimm-Embeddings (audEERING)", list(range(33, 1057))),
+    ("Text-Embeddings (RoBERTa-Large)", list(range(1057, 2081))),
 ]
 
 
 def explain_sarcasm_shap(meta_mlp: dict, meta_vec: np.ndarray) -> list[dict]:
     """Berechnet schnelle Baseline-SHAP/Ablations-Beiträge pro Experte in einem Forward-Pass (< 0,2 ms)."""
+    active_groups = [(lbl, cols) for lbl, cols in SHAP_GROUPS if max(cols) < len(meta_vec)]
     x_norm = ((meta_vec.astype("float32") - meta_mlp["mean"]) / meta_mlp["std"]).reshape(1, -1)
-    batch = np.repeat(x_norm, 1 + len(SHAP_GROUPS), axis=0)
-    for row_idx, (_, cols) in enumerate(SHAP_GROUPS, start=1):
+    batch = np.repeat(x_norm, 1 + len(active_groups), axis=0)
+    for row_idx, (_, cols) in enumerate(active_groups, start=1):
         batch[row_idx, cols] = 0.0  # Neutralisierung auf Datensatz-Mittelwert
     xt = torch.from_numpy(batch).float()
     with torch.no_grad():
@@ -287,7 +288,7 @@ def explain_sarcasm_shap(meta_mlp: dict, meta_vec: np.ndarray) -> list[dict]:
     probs = softmax_np(logits, meta_mlp["temperature"])[:, 1]
     base_p = float(probs[0])
     contribs = []
-    for idx, (label, _) in enumerate(SHAP_GROUPS, start=1):
+    for idx, (label, _) in enumerate(active_groups, start=1):
         delta = (base_p - float(probs[idx])) * 100.0
         contribs.append({"name": label, "impact": round(delta, 1)})
     contribs.sort(key=lambda item: abs(item["impact"]), reverse=True)
@@ -307,22 +308,18 @@ def get_sarcasm_meta() -> dict | None:
 
 
 @torch.inference_mode()
-def predict_text(text: str, prev_text: str | None = None) -> dict | None:
+def predict_text(text: str) -> dict | None:
     """Klassifiziert einen englischen Satz nach wörtlicher Emotion, Text-Kontrast,
-    Hyperbel, Inkongruenz, Rhetorischen Fragen und Gesprächskontext-Kontrast.
+    Hyperbel, Weltwissen (LLM) und Rhetorischen Fragen.
     """
     text = text.strip()
     if not text:
         return None
-    if "|" in text and prev_text is None:
-        left, right = text.split("|", 1)
-        if left.strip() and right.strip():
-            prev_text, text = left.strip(), right.strip()
     tb = get_text_bundle()
     if tb is None:
         return None
     p1, p2 = split_into_two_parts(text)
-    batch_texts = [text, p1, p2] + ([prev_text.strip()] if prev_text and prev_text.strip() else [])
+    batch_texts = [text, p1, p2]
     enc = tb["tokenizer"](batch_texts, padding=True, truncation=True, max_length=96, return_tensors="pt").to(tb["device"])
     out = tb["encoder"](**enc, output_hidden_states=True)
     cls_vec = out.hidden_states[-1][:, 0, :].float()
@@ -330,8 +327,18 @@ def predict_text(text: str, prev_text: str | None = None) -> dict | None:
     mask = enc.attention_mask.unsqueeze(-1).float()
     mean_pool = (last4 * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1.0)
     vecs = torch.cat([cls_vec, mean_pool], dim=1).cpu().numpy().astype("float16")  # (N, 1536)
+    ft_text_emb = None
     if tb.get("ft_model") is not None:
-        ft_logits, ft_vals = tb["ft_model"](enc.input_ids, enc.attention_mask)
+        ft_mod = tb["ft_model"]
+        ft_out = ft_mod.encoder(input_ids=enc.input_ids, attention_mask=enc.attention_mask)
+        ft_hidden = ft_out.last_hidden_state
+        ft_mask = enc.attention_mask.unsqueeze(-1).float()
+        ft_cls = ft_hidden[:, 0, :]
+        ft_pooled = (ft_hidden * ft_mask).sum(dim=1) / ft_mask.sum(dim=1).clamp(min=1.0)
+        ft_text_emb = ft_pooled[0].float().cpu().numpy().astype("float32")
+        ft_trunk = ft_mod.head_trunk(torch.cat([ft_cls, ft_pooled], dim=1))
+        ft_logits = ft_mod.emotion_head(ft_trunk)
+        ft_vals = torch.tanh(ft_mod.valence_head(ft_trunk)).squeeze(-1)
         all_probs = softmax_np(ft_logits.float().cpu().numpy(), tb["ft_temp"]).astype("float32")
         all_vals = ft_vals.float().cpu().numpy().astype("float32")
     else:
@@ -388,7 +395,7 @@ def predict_text(text: str, prev_text: str | None = None) -> dict | None:
             hyp_info["level"] = "moderate"
             hyp_info["summary"] = f"ML-Hyperbel-Modell erkannt ({int(h_prob * 100)} % Übertreibungs-Stil)."
 
-    cs_info = analyze_commonsense_llm(text, prev_text)
+    cs_info = analyze_commonsense_llm(text)
 
     rhet_info = {"rhetorical_score": 0.0, "is_rhetorical": False, "summary": ""}
     if tb.get("rhetorical") is not None:
@@ -400,21 +407,6 @@ def predict_text(text: str, prev_text: str | None = None) -> dict | None:
             "summary": f"Rhetorische/spöttische Frage ({int(r_prob * 100)} %)." if r_prob >= 0.55 else "",
         }
 
-    ctx_info = {"context_score": 0.0, "is_context_clash": False, "prev_text": prev_text or "", "summary": ""}
-    if len(vecs) > 3 and tb.get("context_contrast") is not None:
-        ctx_in = build_context_features(
-            vecs[3:4], vecs[0:1],
-            all_probs[3:4], all_vals[3:4],
-            all_probs[0:1], all_vals[0:1],
-        )[0]
-        ctx_prob = float(predict_mlp_expert(tb["context_contrast"], ctx_in)[1])
-        ctx_info = {
-            "context_score": round(ctx_prob, 3),
-            "is_context_clash": bool(ctx_prob >= 0.55),
-            "prev_text": prev_text,
-            "summary": f"Bruch zum Vorkontext ('{prev_text[:45]}…' ➜ {int(ctx_prob * 100)} %)." if ctx_prob >= 0.55 else "",
-        }
-
     return {
         "text": text,
         "probs": prob_dict,
@@ -424,7 +416,7 @@ def predict_text(text: str, prev_text: str | None = None) -> dict | None:
         "hyperbole": hyp_info,
         "commonsense": cs_info,
         "rhetorical": rhet_info,
-        "context_contrast": ctx_info,
+        "text_emb": ft_text_emb,
     }
 
 
@@ -446,6 +438,9 @@ def extract_needed_features(wave: np.ndarray, needed: set[str], cache: dict[str,
         p = extract_prosody(wave).astype("float16")
         p = np.nan_to_num(p, nan=0.0, posinf=0.0, neginf=0.0)
         cache["prosody"] = p[None, :]  # (1, 20)
+        cache["prosody_contour"] = extract_prosody_contour(wave, p.astype("float32"))[None, :]  # (1, 6)
+    elif "prosody" in needed and "prosody_contour" not in cache:
+        cache["prosody_contour"] = extract_prosody_contour(wave, cache["prosody"][0].astype("float32"))[None, :]
 
 
 def load_prior_stats(features: list[str], exclude_corpora: list[str]) -> tuple[list[np.ndarray], list[np.ndarray]] | None:
@@ -621,6 +616,7 @@ def analyze_discrepancy(
     text_res: dict | None,
     prosody_style: dict | None = None,
     prosody_vec: np.ndarray | None = None,
+    feat_cache: dict | None = None,
 ) -> dict | None:
     """Vergleicht Stimm-Emotion/Valenz mit wörtlicher Text-Emotion/Valenz und fusioniert
     alle Experten (Akustische Diskrepanz, Deadpan/Prosodie, Hyperbel, Situations-Widerspruch, Text-Bruch)
@@ -728,7 +724,7 @@ def analyze_discrepancy(
         else:
             reasons.append(f"Alltags-Widerspruch (ML-Inkongruenz: {int(cs_score * 100)} %).")
 
-    # 6. Rhetorische Frage & Gesprächskontext-Kontrast
+    # 6. Rhetorische Frage
     rh = text_res.get("rhetorical") or {}
     rhet_score = float(rh.get("rhetorical_score", 0.0))
     if rh.get("is_rhetorical"):
@@ -736,14 +732,18 @@ def analyze_discrepancy(
         irony_score += 0.25 * rhet_score
         reasons.append(rh["summary"])
 
-    cx = text_res.get("context_contrast") or {}
-    ctx_score = float(cx.get("context_score", 0.0))
-    if cx.get("is_context_clash"):
-        signals.append("context_contrast")
-        irony_score += 0.30 * ctx_score
-        reasons.append(cx["summary"])
+    # 7. Zeitlicher Stimmverlauf (1. Satzhälfte vs. 2. Satzhälfte)
+    contour_arr = (
+        feat_cache["prosody_contour"][0].astype("float32")
+        if (feat_cache and "prosody_contour" in feat_cache)
+        else np.zeros(6, dtype="float32")
+    )
+    if contour_arr[0] < -18.0 and contour_arr[1] < -5.0:
+        signals.append("prosody_contour_drop")
+        irony_score += 0.12
+        reasons.append("Stimmverlauf kippt im Satz (lebhafter Einstieg → flacher/tiefer Abfall am Satzende).")
 
-    # 7. Finales Sarkasmus-Meta-MLP über die Outputs aller 8 ML-Experten (28 Dim)
+    # 8. Finales Cross-Modal Fusion-MLP (33 Experten+Stimmverlauf + 1024 Audio + 1024 Text)
     meta_mlp = get_sarcasm_meta()
     meta_mlp_prob = None
     if meta_mlp is not None:
@@ -763,10 +763,17 @@ def analyze_discrepancy(
             t_val,
             c_prob_f, v_jump_f,
             deadpan_score, nat_score, theatrical_score,
-            h_val, cs_val, rhet_score, ctx_score,
+            h_val, cs_val, rhet_score,
             speaking_rate, hnr_mean, jitter, shimmer,
             gap, abs_gap, h_val * deadpan_score,
+            *[float(v) for v in contour_arr],
         ], dtype="float32")
+        if meta_mlp["mean"].shape[0] > 64:
+            aud_emb = feat_cache["audeering"][0, :1024].astype("float32") if (feat_cache and "audeering" in feat_cache) else np.zeros(1024, dtype="float32")
+            txt_emb = text_res.get("text_emb")
+            if txt_emb is None:
+                txt_emb = np.zeros(1024, dtype="float32")
+            meta_vec = np.concatenate([meta_vec, aud_emb, np.asarray(txt_emb, dtype="float32")])
         shap_contribs = []
         if len(meta_vec) == meta_mlp["mean"].shape[0]:
             meta_mlp_prob = float(predict_mlp_expert(meta_mlp, meta_vec)[1])
@@ -863,7 +870,8 @@ def evaluate_history(bundle: dict) -> list[dict]:
             prosody_style["natural_score"] = round(float(ps_probs[1]), 3)
             prosody_style["theatrical_score"] = round(float(ps_probs[2]), 3)
             prosody_style["style"] = styles[int(np.argmax(ps_probs))]
-        disc = analyze_discrepancy(top, probs, vad, text_res, prosody_style, prosody_vec)
+        disc = analyze_discrepancy(top, probs, vad, text_res, prosody_style, prosody_vec, clip["features"])
+        clean_text_res = {k: v for k, v in text_res.items() if k != "text_emb"} if text_res else None
         history.append({
             "id": clip["id"],
             "name": clip["name"],
@@ -874,10 +882,9 @@ def evaluate_history(bundle: dict) -> list[dict]:
             "top": top,
             "voice_vad": vad,
             "prosody_style": prosody_style,
-            "text_result": text_res,
+            "text_result": clean_text_res,
             "discrepancy": disc,
         })
-    return history
     return history
 
 
@@ -927,14 +934,13 @@ def classify_text_only():
     """Erlaubt das direkte Testen eines englischen Satzes im Text-Emotions- & Valenz-Modell."""
     payload = request.get_json(silent=True) or {}
     text = (payload.get("text") or "").strip()
-    prev_text = (payload.get("context") or "").strip() or None
     if not text:
         return jsonify(error="Bitte gib einen englischen Satz ein."), 400
     with infer_lock:
-        res = predict_text(text, prev_text=prev_text)
+        res = predict_text(text)
     if res is None:
         return jsonify(error="Text-Modell (checkpoints/text_emotion.pt) nicht gefunden."), 404
-    return jsonify(res)
+    return jsonify({k: v for k, v in res.items() if k != "text_emb"})
 
 
 @app.post("/api/reclassify")
@@ -972,7 +978,6 @@ def classify():
     global next_clip_id
     stem = request.args.get("model", "")
     user_text = request.args.get("name", "").strip()
-    user_context = request.args.get("context", "").strip() or None
     is_calib = request.args.get("calibration", "").lower() in ("1", "true")
     if not (CHECKPOINT_DIR / f"{stem}.pt").exists():
         return jsonify(error=f"Unbekanntes Modell: {stem!r}"), 400
@@ -1007,8 +1012,7 @@ def classify():
                     print(f"Whisper-Hinweis: {e}")
                     transcript = ""
 
-            prev_transcript = None if is_calib else user_context
-            text_res = predict_text(transcript, prev_text=prev_transcript) if transcript else None
+            text_res = None if is_calib else (predict_text(transcript) if transcript else None)
             display_name = transcript if transcript else f"Aussage #{next_clip_id}"
 
             clip_entry = {

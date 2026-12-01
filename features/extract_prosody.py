@@ -40,7 +40,7 @@ from tqdm import tqdm
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
-sys.path.append(str(ROOT / "data_preprocessing"))
+sys.path.extend([str(ROOT / "data_preprocessing"), str(ROOT / "Data_Preprocessing")])
 
 from audio import SAMPLE_RATE, load_audio  # noqa: E402
 
@@ -126,6 +126,28 @@ def extract_prosody(wave: np.ndarray) -> np.ndarray:
         duration, voiced_fraction, speaking_rate,
         hnr_mean, hnr_std, jitter, shimmer,
     ], dtype="float32")
+
+
+def extract_prosody_contour(wave: np.ndarray, full_prosody: np.ndarray | None = None) -> np.ndarray:
+    """Misst den zeitlichen Stimmverlauf (1. Satzhälfte vs. 2. Satzhälfte + Gesamt-Steigung, 6 Werte)."""
+    p_full = full_prosody if full_prosody is not None else extract_prosody(wave)
+    if p_full.ndim == 2:
+        p_full = p_full[0]
+    min_half = int(0.15 * SAMPLE_RATE)
+    mid = len(wave) // 2
+    if mid < min_half:
+        return np.array([0.0, 0.0, 0.0, 0.0, float(p_full[6]), float(p_full[7])], dtype="float32")
+    p1 = extract_prosody(wave[:mid])
+    p2 = extract_prosody(wave[mid:])
+    vec = np.array([
+        float(p2[0] - p1[0]),   # f0_half_diff: Tonhöhen-Knick (2. vs. 1. Hälfte)
+        float(p2[1] - p1[1]),   # f0_std_half_diff: Wechsel von expressiv -> monoton/deadpan
+        float(p2[8] - p1[8]),   # rms_half_diff: Lautstärke-Abfall/-Anstieg am Satzende
+        float(p2[15] - p1[15]), # rate_half_diff: Tempo-Dehnung auf der Pointe
+        float(p_full[6]),       # f0_slope: Gesamt-Tonhöhensteigung
+        float(p_full[7]),       # f0_end_diff: Satzende-Abfall
+    ], dtype="float32")
+    return np.nan_to_num(vec, nan=0.0, posinf=0.0, neginf=0.0)
 
 
 def main(dataset: str) -> None:

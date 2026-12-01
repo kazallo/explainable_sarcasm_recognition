@@ -33,8 +33,8 @@ sys.path.insert(0, str(ROOT / "features"))
 
 from common import CHECKPOINT_DIR, DATA_DIR, SEED, get_device, save_results  # noqa: E402
 from expert_llm_commonsense import analyze_commonsense_llm, analyze_commonsense_llm_batch  # noqa: E402
+from extract_prosody import extract_prosody_contour  # noqa: E402
 from train_best import calibrate_temperature, softmax_np  # noqa: E402
-from train_context_contrast import ContextContrastMLP  # noqa: E402
 from train_hyperbole import HyperboleMLP  # noqa: E402
 from train_prosody_style import ProsodyStyleMLP  # noqa: E402
 from train_rhetorical import RhetoricalMLP  # noqa: E402
@@ -43,23 +43,58 @@ CLASSES = ["non_sarcasm", "sarcasm"]
 
 
 class SarcasmMetaMLP(nn.Module):
-    """Kompaktes 3-Schicht-Meta-MLP (22 -> 32 -> 16 -> 2, ~1.300 Parameter)."""
+    """Cross-Modal Fusion-MLP (33 Experten+Stimmverlauf + 1024 Audio + 1024 Text inkl. Audio×Text-Interaktion)."""
 
-    def __init__(self, in_dim: int = 22, n_classes: int = 2) -> None:
+    def __init__(self, in_dim: int = 33, n_classes: int = 2) -> None:
         super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(in_dim, 32),
-            nn.LayerNorm(32),
-            nn.GELU(),
-            nn.Dropout(0.30),
-            nn.Linear(32, 16),
-            nn.LayerNorm(16),
-            nn.GELU(),
-            nn.Dropout(0.20),
-            nn.Linear(16, n_classes),
-        )
+        self.fusion = in_dim > 64
+        if self.fusion:
+            self.meta_dim = in_dim - 2048
+            self.meta_branch = nn.Sequential(
+                nn.Linear(self.meta_dim, 24),
+                nn.LayerNorm(24),
+                nn.GELU(),
+                nn.Dropout(0.25),
+            )
+            self.audio_branch = nn.Sequential(
+                nn.Linear(1024, 32),
+                nn.LayerNorm(32),
+                nn.GELU(),
+                nn.Dropout(0.55),
+            )
+            self.text_branch = nn.Sequential(
+                nn.Linear(1024, 32),
+                nn.LayerNorm(32),
+                nn.GELU(),
+                nn.Dropout(0.55),
+            )
+            self.net = nn.Sequential(
+                nn.Linear(24 + 32 * 4, 48),
+                nn.LayerNorm(48),
+                nn.GELU(),
+                nn.Dropout(0.45),
+                nn.Linear(48, n_classes),
+            )
+        else:
+            self.net = nn.Sequential(
+                nn.Linear(in_dim, 32),
+                nn.LayerNorm(32),
+                nn.GELU(),
+                nn.Dropout(0.30),
+                nn.Linear(32, 16),
+                nn.LayerNorm(16),
+                nn.GELU(),
+                nn.Dropout(0.20),
+                nn.Linear(16, n_classes),
+            )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.fusion:
+            m = self.meta_branch(x[:, : self.meta_dim])
+            a = self.audio_branch(x[:, self.meta_dim : self.meta_dim + 1024])
+            t = self.text_branch(x[:, self.meta_dim + 1024 :])
+            h = torch.cat([m, a, t, a * t, t - a], dim=1)
+            return self.net(h)
         return self.net(x)
 
 
@@ -146,57 +181,75 @@ def train_meta_fold(
     return model, best_logits
 
 
-def main(use_full: bool = False) -> None:
-    cache_llm_npz = DATA_DIR / "mustard_full_meta_features_llm.npz"
-    cache_npz = DATA_DIR / "mustard_full_meta_features.npz"
-    if use_full and cache_llm_npz.exists():
+def _run_llm_column(X: np.ndarray, items: list[tuple[str, str | None]], partial_path: Path) -> np.ndarray:
+    llm_scores = list(np.load(partial_path).tolist()) if partial_path.exists() else []
+    if llm_scores:
+        print(f"Setze fort ab Clip {len(llm_scores)}/{len(items)} aus {partial_path.name} …", flush=True)
+    t_llm = time.perf_counter()
+    chunk_size = 80
+    while len(llm_scores) < len(items):
+        start_i = len(llm_scores)
+        chunk = items[start_i : start_i + chunk_size]
+        chunk_scores = analyze_commonsense_llm_batch(chunk, batch_size=16)
+        llm_scores.extend(chunk_scores)
+        np.save(partial_path, np.asarray(llm_scores, dtype="float32"))
+        print(f"  LLM Common-Sense: {len(llm_scores)}/{len(items)} Clips ({time.perf_counter() - t_llm:.1f} s)", flush=True)
+    X[:, 18] = np.asarray(llm_scores, dtype="float32")
+    if partial_path.exists():
+        partial_path.unlink()
+    return X
+
+
+def main(use_full: bool = False, use_pp: bool = False) -> None:
+    if use_pp:
+        cache_llm_npz = DATA_DIR / "mustard_pp_meta_features_llm.npz"
+        cache_npz = DATA_DIR / "mustard_pp_meta_features_base.npz"
+        json_path = DATA_DIR / "mustard_pp_sarcasm.json"
+        audio_dir = DATA_DIR / "mustard_pp_audio"
+        partial_path = DATA_DIR / "mustard_pp_llm_scores_partial.npy"
+    else:
+        cache_llm_npz = DATA_DIR / "mustard_full_meta_features_llm.npz"
+        cache_npz = DATA_DIR / "mustard_full_meta_features.npz"
+        json_path = DATA_DIR / "mustard_sarcasm.json"
+        audio_dir = DATA_DIR / "mustard_audio"
+        partial_path = DATA_DIR / "mustard_llm_scores_partial.npy"
+
+    if (use_full or use_pp) and cache_llm_npz.exists():
         print(f"Lade gecachte LLM-Meta-Features aus {cache_llm_npz} …")
         npz = np.load(cache_llm_npz)
         X, y = npz["X"].astype("float32"), npz["y"].astype(np.int64)
-    elif use_full and cache_npz.exists():
+    elif (use_full or use_pp) and cache_npz.exists():
         print(f"Lade Basis-Meta-Features aus {cache_npz} und aktualisiere Common-Sense-Spalte per LLM …", flush=True)
         npz = np.load(cache_npz)
         X, y = npz["X"].astype("float32").copy(), npz["y"].astype(np.int64)
-        with open(DATA_DIR / "mustard_sarcasm.json") as f:
+        with open(json_path) as f:
             meta = json.load(f)
         items = []
         for k, v in meta.items():
-            if (DATA_DIR / "mustard_audio" / f"{k}.wav").exists():
+            if (audio_dir / f"{k}.wav").exists():
                 ctx_arr = v.get("context", [])
                 ctx_text = " ".join(str(c).strip() for c in ctx_arr[-2:] if str(c).strip()) if ctx_arr else None
                 items.append((str(v["utterance"]).strip(), ctx_text))
         assert len(items) == len(X), f"Längen-Mismatch: {len(items)} vs {len(X)}"
-        partial_path = DATA_DIR / "mustard_llm_scores_partial.npy"
-        llm_scores = list(np.load(partial_path).tolist()) if partial_path.exists() else []
-        if llm_scores:
-            print(f"Setze fort ab Clip {len(llm_scores)}/{len(items)} aus {partial_path.name} …", flush=True)
-        t_llm = time.perf_counter()
-        chunk_size = 80
-        while len(llm_scores) < len(items):
-            start_i = len(llm_scores)
-            chunk = items[start_i : start_i + chunk_size]
-            chunk_scores = analyze_commonsense_llm_batch(chunk, batch_size=16)
-            llm_scores.extend(chunk_scores)
-            np.save(partial_path, np.asarray(llm_scores, dtype="float32"))
-            print(f"  LLM Common-Sense: {len(llm_scores)}/{len(items)} Clips ({time.perf_counter() - t_llm:.1f} s)", flush=True)
-        X[:, 18] = np.asarray(llm_scores, dtype="float32")
+        X = _run_llm_column(X, items, partial_path)
         np.savez(cache_llm_npz, X=X, y=y)
-        if partial_path.exists():
-            partial_path.unlink()
-        print(f"Gecacht: {cache_llm_npz} (in {time.perf_counter() - t_llm:.1f} s)")
+        print(f"Gecacht: {cache_llm_npz}")
     else:
         import audio_demo as demo  # Lazy-Import, damit kein zirkulärer Import entsteht
         from audio import SAMPLE_RATE, load_audio
 
-        if use_full:
-            with open(DATA_DIR / "mustard_sarcasm.json") as f:
+        if use_full or use_pp:
+            with open(json_path) as f:
                 meta = json.load(f)
             rows = []
             for k, v in meta.items():
-                wav_p = DATA_DIR / "mustard_audio" / f"{k}.wav"
+                wav_p = audio_dir / f"{k}.wav"
                 if wav_p.exists():
                     rows.append({"id": k, "wav_path": wav_p, "utterance": v["utterance"], "context": v.get("context", []), "label": bool(v["sarcasm"])})
-            print(f"Lade alle ML-Experten + LLM für {len(rows)} MUStARD-Clips (Voller Datensatz) …", flush=True)
+            ds_label = "MUStARD++" if use_pp else "MUStARD"
+            print(f"Lade alle ML-Experten für {len(rows)} {ds_label}-Clips …", flush=True)
+            # LLM wird im Anschluss per Batch berechnet (5-10x schneller als Einzelaufrufe)
+            demo.analyze_commonsense_llm = lambda text, prev_text=None: {"clash_score": 0.0, "is_clash": False, "summary": ""}
         else:
             df = pd.read_parquet(DATA_DIR / "mustard_audio.parquet")
             rows = [
@@ -237,9 +290,7 @@ def main(use_full: bool = False) -> None:
             ps_probs = predict_mlp_expert(prosody_exp, p_in)
 
             text = str(row["utterance"]).strip()
-            ctx_arr = row["context"]
-            ctx_text = " ".join(str(c).strip() for c in ctx_arr[-2:] if str(c).strip()) if len(ctx_arr) > 0 else text
-            t_res = demo.predict_text(text, prev_text=ctx_text)
+            t_res = demo.predict_text(text)
 
             tok = tb["tokenizer"]
             enc = tb["encoder"]
@@ -253,10 +304,9 @@ def main(use_full: bool = False) -> None:
                 r_vec = torch.cat([cls_v, mean_v], dim=1).cpu().numpy().astype("float32")[0]
 
             p_hyp = float(predict_mlp_expert(hyp_exp, r_vec)[1])
-            p_inc = float(analyze_commonsense_llm(text, prev_text=ctx_text)["clash_score"])
+            p_inc = 0.0 if (use_full or use_pp) else float(analyze_commonsense_llm(text)["clash_score"])
             rhet_in = np.concatenate([r_vec, [1.0 if "?" in text else 0.0]]).astype("float32")
             p_rhet = float(predict_mlp_expert(rhet_exp, rhet_in)[1])
-            p_ctx = float(t_res["context_contrast"]["context_score"]) if t_res.get("context_contrast") else 0.0
 
             c_prob = t_res["contrast"]["probs"].get("contrast", 0.0) if t_res.get("contrast") else 0.0
             v_jump = t_res["contrast"]["valence_jump"] if t_res.get("contrast") else 0.0
@@ -266,6 +316,7 @@ def main(use_full: bool = False) -> None:
             hnr_mean = float(pros[16])
             jitter = float(pros[18])
             shimmer = float(pros[19])
+            contour = extract_prosody_contour(wave, pros)
 
             meta_vec = [
                 v_probs["anger"], v_probs["joy"], v_probs["neutral"], v_probs["sadness"],
@@ -274,9 +325,10 @@ def main(use_full: bool = False) -> None:
                 t_res["valence"],
                 c_prob, v_jump,
                 float(ps_probs[0]), float(ps_probs[1]), float(ps_probs[2]),
-                p_hyp, p_inc, p_rhet, p_ctx,
+                p_hyp, p_inc, p_rhet,
                 speaking_rate, hnr_mean, jitter, shimmer,
                 gap, abs(gap), h_val_deadpan := p_hyp * float(ps_probs[0]),
+                *[float(v) for v in contour],
             ]
             features.append(meta_vec)
             labels.append(int(row["label"]))
@@ -285,9 +337,19 @@ def main(use_full: bool = False) -> None:
                 print(f"  Verarbeitet: {idx + 1}/{len(rows)} Clips ({time.perf_counter() - t0:.1f} s)", flush=True)
 
         X = np.array(features, dtype="float32")
-        y = np.array(labels, dtype=np.int64)
-        print(f"Alle {len(rows)} Clips durch alle 8 MLPs in {time.perf_counter() - t0:.1f} s. Meta-Feature-Matrix: {X.shape}")
-        if use_full:
+        y = np.array(labels, dtype="int64")
+        print(f"Alle {len(rows)} Clips durch alle ML-Experten in {time.perf_counter() - t0:.1f} s. Matrix: {X.shape}", flush=True)
+        if use_full or use_pp:
+            np.savez(cache_npz, X=X, y=y)
+            print(f"Basis-Features gecacht: {cache_npz}", flush=True)
+            items = [
+                (
+                    str(r["utterance"]).strip(),
+                    " ".join(str(c).strip() for c in r["context"][-2:] if str(c).strip()) if r["context"] else None,
+                )
+                for r in rows
+            ]
+            X = _run_llm_column(X, items, partial_path)
             np.savez(cache_llm_npz, X=X, y=y)
             print(f"Gecacht: {cache_llm_npz}")
 
@@ -342,5 +404,6 @@ def main(use_full: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--full", action="store_true", help="Nutzt alle 690 MUStARD-WAVs aus data/mustard_audio/")
+    parser.add_argument("--pp", action="store_true", help="Nutzt alle 1.201 MUStARD++-WAVs aus data/mustard_pp_audio/")
     args = parser.parse_args()
-    main(use_full=args.full)
+    main(use_full=args.full, use_pp=args.pp)

@@ -91,8 +91,8 @@
   <h1>Sarkasmus-Demo</h1>
   <p class="sub">
     Erkennt Sarkasmus und Ironie in gesprochener englischer Sprache durch dein bestes <b>Stimm-Modell (90,8 % UAR)</b>,
-    <b>Text-Modell (roberta-base)</b>, 5 spezialisierte Experten (Prosodie/Deadpan, Hyperbel, Common Sense, Rhetorische Fragen, Gesprächskontext)
-    sowie ein erklärbares <b>Sarkasmus-Meta-MLP mit SHAP-Beiträgen</b>.
+    <b>Text-Modell (roberta-large)</b>, 4 spezialisierte Experten (Prosodie/Deadpan, Hyperbel, Weltwissen-LLM, Rhetorische Fragen)
+    sowie ein erklärbares <b>Cross-Modal Fusion-MLP mit SHAP-Beiträgen</b>.
   </p>
 
   <div class="card" id="spkCard">
@@ -128,8 +128,6 @@
   </div>
 
   <div class="card">
-    <label for="contextInput">Vorkontext (optional – nur ausfüllen, wenn sich deine Aussage auf einen vorherigen Satz bezieht)</label>
-    <input id="contextInput" type="text" placeholder="Leer lassen für Einzel-Satz oder Vorkontext eintippen, z. B. 'My laptop just crashed and deleted my work!'" style="margin-bottom: 12px;">
     <label for="note">Englischer Satz (leer lassen = Whisper erkennt deinen gesprochenen Satz automatisch!)</label>
     <input id="note" type="text" placeholder="Leer lassen für Auto-Transkription oder Satz eintippen, z. B. 'Oh great, I just love waiting in line...'" style="margin-bottom: 12px;">
     <div class="row">
@@ -197,13 +195,6 @@
         <div class="top-emo" id="expRhetoricalTop">–</div>
         <div id="expRhetoricalBars"></div>
         <div class="meta" id="expRhetoricalMeta"></div>
-      </div>
-
-      <div class="card" id="expContextCard">
-        <label>8. Gesprächskontext-Kontrast (MLP)</label>
-        <div class="top-emo" id="expContextTop">–</div>
-        <div id="expContextBars"></div>
-        <div class="meta" id="expContextMeta"></div>
       </div>
     </div>
   </div>
@@ -363,7 +354,6 @@ $("calibToggleBtn").addEventListener("click", () => {
 
 els.textOnlyBtn.addEventListener("click", async () => {
   const text = els.note.value.trim();
-  const context = $("contextInput").value.trim();
   if (!text) {
     setStatus("Bitte gib oben zuerst einen englischen Satz ein, um das Text-Modell allein zu testen.", true);
     return;
@@ -373,7 +363,7 @@ els.textOnlyBtn.addEventListener("click", async () => {
     const response = await fetch("/api/text_only", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, context }),
+      body: JSON.stringify({ text }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Fehler ${response.status}`);
@@ -557,9 +547,7 @@ async function classifyNewClip(wav, audioUrl, forCalibration = false) {
   $("calibRecBtn").disabled = true;
   try {
     const params = { model: selectedModelId, name: note };
-    const contextVal = $("contextInput").value.trim();
     if (step) params.calibration = "1";
-    else if (contextVal) params.context = contextVal;
     const q = new URLSearchParams(params);
     const response = await fetch(`/api/classify?${q}`, {
       method: "POST",
@@ -677,7 +665,6 @@ function renderTextBox(textRes) {
     renderExpertCard("expHyperbole", null, "Kein Text erkannt.", true);
     renderExpertCard("expCommonsense", null, "Kein Text erkannt.", true);
     renderExpertCard("expRhetorical", null, "Kein Text erkannt.", true);
-    renderExpertCard("expContext", null, "Kein Text erkannt.", true);
     return;
   }
   els.transcriptBox.textContent = `"${textRes.text}"`;
@@ -729,16 +716,6 @@ function renderTextBox(textRes) {
     const rScore = Number(rh.rhetorical_score || 0);
     const rProbs = { normal: Math.max(0, 1 - rScore), rhetorical: Math.min(1, rScore) };
     renderExpertCard("expRhetorical", rProbs, rh.summary || "Keine rhetorische Frage erkannt.", true);
-  }
-
-  // 8. Gesprächskontext-Kontrast
-  if (textRes.context_contrast && textRes.context_contrast.prev_text) {
-    const cx = textRes.context_contrast;
-    const cxScore = Number(cx.context_score || 0);
-    const cxProbs = { consistent_reply: Math.max(0, 1 - cxScore), ironic_contrast: Math.min(1, cxScore) };
-    renderExpertCard("expContext", cxProbs, `<b>Vorkontext:</b> "${cx.prev_text}"`, true);
-  } else {
-    renderExpertCard("expContext", { consistent_reply: 1.0, ironic_contrast: 0.0 }, "Kein Vorkontext angegeben (optional oben eintippbar).", true);
   }
 }
 
