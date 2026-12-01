@@ -200,7 +200,12 @@ def extract_text_stage(rows: list[dict], demo_mod) -> dict[str, np.ndarray]:
     v_jump = (p2_vals - p1_vals).astype("float32")
     if tb.get("contrast") is not None:
         cb = tb["contrast"]
-        c_feats = build_contrast_features(texts, v_p1, v_p2, p1_probs, p1_vals, p2_probs, p2_vals)
+        c_feats = build_contrast_features(
+            v_full, v_p1, v_p2,
+            t_probs, t_vals,
+            p1_probs, p1_vals,
+            p2_probs, p2_vals,
+        ).astype("float32")
         cx = torch.from_numpy((c_feats - cb["mean"]) / cb["std"]).float()
         c_lg = np.mean([h(cx).numpy() for h in cb["heads"]], axis=0)
         c_all = softmax_np(c_lg, cb["temperature"])
