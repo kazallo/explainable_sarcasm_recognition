@@ -12,6 +12,7 @@ Nur blinde MUStARD++-Evaluation (z. B. zurück auf dem Mac):
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -90,7 +91,13 @@ def ensure_podsarc_downloaded() -> tuple[Path, dict[str, Path]]:
         existing = [p for p in audio_dir.rglob("*") if p.suffix.lower() in audio_exts]
         print(f"Entpackt: {len(existing)} Audiodateien.", flush=True)
 
-    audio_map = {p.stem: p for p in existing}
+    audio_map: dict[str, Path] = {}
+    for p in existing:
+        audio_map[p.stem] = p
+        # PodSarc-Dateinamen lauten z. B. "ospod-episode-66_391.mp3" für nid="66_391"
+        m = re.search(r"(\d+_\d+)$", p.stem)
+        if m:
+            audio_map[m.group(1)] = p
     return annot_path, audio_map
 
 
@@ -274,7 +281,11 @@ def extract_podsarc_all(rows: list[dict]) -> tuple[np.ndarray, np.ndarray]:
 
     for idx in range(len(X_list), len(rows)):
         row = rows[idx]
-        wave = load_audio(row["audio_path"])
+        try:
+            wave = load_audio(row["audio_path"])
+        except Exception as e:
+            print(f"  [Warnung] Überspringe defekte Audiodatei {row['audio_path'].name}: {e}", flush=True)
+            wave = np.zeros(min_samples, dtype="float32")
         if len(wave) > max_samples:
             wave = wave[:max_samples]
         elif len(wave) < min_samples:
@@ -502,6 +513,8 @@ def main() -> None:
     annot_path, audio_map = ensure_podsarc_downloaded()
     rows = parse_podsarc_rows(annot_path, audio_map, max_clips=args.max_clips)
     print(f"PodSarc bereit: {len(rows)} gültige Audio+Text-Paare gefunden.", flush=True)
+    if not rows:
+        raise RuntimeError(f"Keine PodSarc-Paare gematcht (audio_map hat {len(audio_map)} Einträge, Beispiel-Keys: {list(audio_map.keys())[:5]})")
 
     X, y = extract_podsarc_all(rows)
     device = get_device()
