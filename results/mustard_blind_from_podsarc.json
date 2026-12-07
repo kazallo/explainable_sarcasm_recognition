@@ -1,0 +1,9 @@
+{
+  "train_corpus": "podsarc",
+  "test_corpus": "mustard_pp_blind",
+  "n_test": 1201,
+  "accuracy": 0.6402997502081599,
+  "balanced_accuracy": 0.6401760953965613,
+  "macro_f1": 0.6321279673274909,
+  "auc": 0.678036605657238
+}

@@ -1,0 +1,25 @@
+{
+  "train_corpus": "multidomain_podsarc_mustardpp_80pct",
+  "temperature": 1.6528279057467583,
+  "blind_podsarc_holdout": {
+    "n": 2205,
+    "accuracy": 0.7836734693877551,
+    "balanced_accuracy": 0.7588975155279503,
+    "macro_f1": 0.7628074633499831,
+    "auc": 0.8501109139307896
+  },
+  "blind_mustard_pp_holdout": {
+    "n": 241,
+    "accuracy": 0.6804979253112033,
+    "balanced_accuracy": 0.6803374655647383,
+    "macro_f1": 0.6799468791500665,
+    "auc": 0.7837465564738292
+  },
+  "blind_combined_holdout": {
+    "n": 2446,
+    "accuracy": 0.7735077677841373,
+    "balanced_accuracy": 0.7540383085142662,
+    "macro_f1": 0.7566378960450273,
+    "auc": 0.8419262248493804
+  }
+}

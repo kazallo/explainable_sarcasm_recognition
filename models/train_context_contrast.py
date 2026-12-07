@@ -107,7 +107,7 @@ def build_context_features(
     v_abs = np.abs(v_diff)
 
     return np.concatenate([
-        v_c, v_u, cos_sim, l2_dist,
+        v_c, v_u, v_u - v_c, v_c * v_u, cos_sim, l2_dist,
         p_ctx.astype("float32"), vc,
         p_utt.astype("float32"), vu,
         v_diff, v_abs,
@@ -118,7 +118,7 @@ def build_context_features(
 def encode_roberta_and_mood(texts: list[str], device: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     tok = AutoTokenizer.from_pretrained("roberta-base")
     enc = AutoModel.from_pretrained("roberta-base").to(device).eval()
-    vecs = []
+    vecs, vecs4 = [], []
     bs = 64
     for i in range(0, len(texts), bs):
         batch = tok(texts[i:i + bs], return_tensors="pt", padding=True, truncation=True, max_length=96).to(device)
@@ -126,8 +126,12 @@ def encode_roberta_and_mood(texts: list[str], device: str) -> tuple[np.ndarray, 
         cls_v = out[:, 0, :]
         mask = batch["attention_mask"].unsqueeze(-1).float()
         mean_v = (out * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-5)
+        max_v = out.masked_fill(mask == 0, -1e9).max(dim=1).values
+        min_v = out.masked_fill(mask == 0, 1e9).min(dim=1).values
         vecs.append(torch.cat([cls_v, mean_v], dim=1).cpu().numpy())
+        vecs4.append(torch.cat([cls_v, mean_v, max_v, min_v], dim=1).cpu().numpy())
     embs = np.concatenate(vecs, axis=0).astype("float32")
+    embs4 = np.concatenate(vecs4, axis=0).astype("float32")
 
     # Text-Emotion & Valenz aus text_emotion.pt berechnen
     ckpt = torch.load(CHECKPOINT_DIR / "text_emotion.pt", map_location="cpu", weights_only=False)
@@ -141,7 +145,8 @@ def encode_roberta_and_mood(texts: list[str], device: str) -> tuple[np.ndarray, 
         m.eval()
         heads.append(m)
 
-    xt = torch.from_numpy((embs - mean) / std).float()
+    mood_in = embs4 if len(mean) == 3072 else embs
+    xt = torch.from_numpy((mood_in - mean) / std).float()
     logits_l, val_l = [], []
     for h in heads:
         l, v = h(xt)
@@ -207,31 +212,28 @@ def train_fold(
 
 def main() -> None:
     device = get_device()
-    with open(DATA_DIR / "mustard_sarcasm.json") as f:
-        mustard_all = json.load(f)
-
-    test_df = pd.read_parquet(DATA_DIR / "mustard_audio.parquet")
-    test_ids = {Path(fn).stem for fn in test_df["file"].tolist()}
-
     ctx_texts, utt_texts, labels = [], [], []
-    for k, v in mustard_all.items():
-        if k in test_ids:
+    for fn in ("figlang_reddit_train.jsonl", "figlang_twitter_train.jsonl"):
+        fp = DATA_DIR / fn
+        if not fp.exists():
             continue
-        ctx_list = v.get("context") or []
-        ctx = " ".join(c.strip() for c in ctx_list[-2:] if c.strip())
-        utt = v["utterance"].strip()
-        if not ctx or not utt:
-            continue
-        ctx_texts.append(ctx)
-        utt_texts.append(utt)
-        labels.append(int(bool(v["sarcasm"])))
+        with open(fp) as f:
+            for line in f:
+                r = json.loads(line)
+                ctx_list = r.get("context") or []
+                ctx = " ".join(str(c).replace("@USER", "").strip() for c in ctx_list[-2:] if str(c).strip())
+                utt = str(r.get("response", "")).replace("@USER", "").strip()
+                if ctx and utt:
+                    ctx_texts.append(ctx)
+                    utt_texts.append(utt)
+                    labels.append(1 if r.get("label") == "SARCASM" else 0)
 
     for ctx, utt, lbl in DIALOG_PAIRS:
         ctx_texts.append(ctx)
         utt_texts.append(utt)
         labels.append(lbl)
 
-    print(f"Trainingsdaten Kontext-Kontrast-MLP v2: {len(labels)} Paare (ironic={sum(labels)}, consistent={len(labels)-sum(labels)})")
+    print(f"Trainingsdaten Kontext-Kontrast-MLP (ohne MUStARD, 100% leak-frei): {len(labels)} Paare (ironic={sum(labels)}, consistent={len(labels)-sum(labels)})", flush=True)
     print(f"Extrahiere roberta-base + Text-Stimmung auf {device} …")
     V_ctx, P_ctx, Val_ctx = encode_roberta_and_mood(ctx_texts, device)
     V_utt, P_utt, Val_utt = encode_roberta_and_mood(utt_texts, device)

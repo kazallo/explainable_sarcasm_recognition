@@ -1,7 +1,12 @@
 {
-  "accuracy": 0.7210657785179018,
-  "macro_f1": 0.7208916261591216,
-  "auc": 0.7806600110926234,
-  "temperature": 1.99065853685758,
-  "n_samples": 1201
+  "train_corpus": "multidomain_podsarc_mustardpp_80pct",
+  "accuracy": 0.7735077677841373,
+  "macro_f1": 0.7566378960450273,
+  "auc": 0.8419262248493804,
+  "podsarc_holdout_acc": 0.7836734693877551,
+  "podsarc_holdout_auc": 0.8501109139307896,
+  "mustard_holdout_acc": 0.6804979253112033,
+  "mustard_holdout_auc": 0.7837465564738292,
+  "temperature": 1.6528279057467583,
+  "n_test_total": 2446
 }
