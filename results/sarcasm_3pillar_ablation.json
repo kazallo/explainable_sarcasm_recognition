@@ -1,0 +1,92 @@
+{
+  "protocol": "episode_disjoint_3pillar_late_fusion",
+  "vocal_only": {
+    "podsarc": {
+      "n": 1026,
+      "n_sarcasm": 404,
+      "n_non_sarcasm": 622,
+      "accuracy": 0.7153996101364523,
+      "balanced_accuracy": 0.6828579160166821,
+      "macro_f1": 0.6876126126126125,
+      "auc": 0.7897233453248862
+    },
+    "mustard_pp": {
+      "n": 260,
+      "n_sarcasm": 133,
+      "n_non_sarcasm": 127,
+      "accuracy": 0.6923076923076923,
+      "balanced_accuracy": 0.6921437451897461,
+      "macro_f1": 0.6921437451897461,
+      "auc": 0.7617074181516784
+    }
+  },
+  "text_only_97k": {
+    "podsarc": {
+      "n": 1026,
+      "n_sarcasm": 404,
+      "n_non_sarcasm": 622,
+      "accuracy": 0.7543859649122807,
+      "balanced_accuracy": 0.7171810830600744,
+      "macro_f1": 0.7248802911319671,
+      "auc": 0.8319497946579224
+    },
+    "mustard_pp": {
+      "n": 260,
+      "n_sarcasm": 133,
+      "n_non_sarcasm": 127,
+      "accuracy": 0.6615384615384615,
+      "balanced_accuracy": 0.661890947842046,
+      "macro_f1": 0.6615384615384615,
+      "auc": 0.7213900893967201
+    }
+  },
+  "fusion_3pillar_mlp": {
+    "podsarc": {
+      "n": 1026,
+      "n_sarcasm": 404,
+      "n_non_sarcasm": 622,
+      "accuracy": 0.7807017543859649,
+      "balanced_accuracy": 0.7584046989907994,
+      "macro_f1": 0.7639925287303442,
+      "auc": 0.8542787558498616
+    },
+    "mustard_pp": {
+      "n": 260,
+      "n_sarcasm": 133,
+      "n_non_sarcasm": 127,
+      "accuracy": 0.7230769230769231,
+      "balanced_accuracy": 0.7223965425374459,
+      "macro_f1": 0.7224857685009488,
+      "auc": 0.7813036528328695
+    },
+    "combined": {
+      "n": 1286,
+      "n_sarcasm": 537,
+      "n_non_sarcasm": 749,
+      "accuracy": 0.7690513219284604,
+      "balanced_accuracy": 0.7561428894640402,
+      "macro_f1": 0.7591297081684456,
+      "auc": 0.8414173584642963
+    }
+  },
+  "fusion_3pillar_ensemble": {
+    "podsarc": {
+      "n": 1026,
+      "n_sarcasm": 404,
+      "n_non_sarcasm": 622,
+      "accuracy": 0.776803118908382,
+      "balanced_accuracy": 0.7499840820094872,
+      "macro_f1": 0.7569844449937786,
+      "auc": 0.8562525866734584
+    },
+    "mustard_pp": {
+      "n": 260,
+      "n_sarcasm": 133,
+      "n_non_sarcasm": 127,
+      "accuracy": 0.7346153846153847,
+      "balanced_accuracy": 0.7342075661594931,
+      "macro_f1": 0.7342970126927235,
+      "auc": 0.7800603871884435
+    }
+  }
+}

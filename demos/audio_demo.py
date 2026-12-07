@@ -12,6 +12,7 @@ Dann im Browser http://127.0.0.1:8000 öffnen.
 """
 
 import argparse
+import json
 import sys
 import tempfile
 import threading
@@ -24,6 +25,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from transformers import (
     AutoFeatureExtractor,
     AutoModel,
+    AutoModelForSequenceClassification,
     AutoTokenizer,
     HubertModel,
     Wav2Vec2Model,
@@ -54,6 +56,8 @@ from train_prosody_style import ProsodyStyleMLP  # noqa: E402
 from train_hyperbole import HyperboleMLP  # noqa: E402
 from train_rhetorical import RhetoricalMLP  # noqa: E402
 from train_sarcasm_meta import SarcasmMetaMLP  # noqa: E402
+from train_vocal_sarcasm import VOCAL_EXPLICIT_COLS, VocalSarcasmMLP  # noqa: E402
+from train_3pillar_fusion import ThreePillarFusionMLP, build_3pillar_matrix  # noqa: E402
 
 ENCODERS = {
     "hubert": ("facebook/hubert-large-ll60k", HubertModel),
@@ -275,9 +279,26 @@ SHAP_GROUPS = [
 ]
 
 
-def explain_sarcasm_shap(meta_mlp: dict, meta_vec: np.ndarray) -> list[dict]:
+SHAP_GROUPS_3PILLAR = [
+    ("Säule 1: Text-Sarkasmus (~97k Modell)", [0]),
+    ("Säule 2: Vokaler Sarkasmus (Audio-Only)", [1]),
+    ("Säulen-Zusammenspiel (Text × Stimme)", [2, 3]),
+    ("Valenz-Lücke (Stimme vs. Text)", [24, 25, 26]),
+    ("Stimm-Emotion & Tonfall", [4, 5, 6, 7, 8, 9, 10]),
+    ("Wörtliche Text-Emotion & Valenz", [11, 12, 13, 14, 15]),
+    ("Innerer Text-Valenz-Kontrast", [16, 17]),
+    ("Prosodie-Stil (Deadpan/Theatralisch)", [18, 19, 20]),
+    ("Stimmverlauf (Satzanfang vs. Ende)", [27, 28, 29, 30, 31, 32]),
+    ("Übertreibung (Hyperbel)", [21]),
+    ("Weltwissen-LLM (Qwen2.5)", [22]),
+    ("Rhetorische Frage", [23]),
+]
+
+
+def explain_sarcasm_shap(meta_mlp: dict, meta_vec: np.ndarray, groups: list | None = None) -> list[dict]:
     """Berechnet schnelle Baseline-SHAP/Ablations-Beiträge pro Experte in einem Forward-Pass (< 0,2 ms)."""
-    active_groups = [(lbl, cols) for lbl, cols in SHAP_GROUPS if max(cols) < len(meta_vec)]
+    use_groups = groups if groups is not None else SHAP_GROUPS
+    active_groups = [(lbl, cols) for lbl, cols in use_groups if max(cols) < len(meta_vec)]
     x_norm = ((meta_vec.astype("float32") - meta_mlp["mean"]) / meta_mlp["std"]).reshape(1, -1)
     batch = np.repeat(x_norm, 1 + len(active_groups), axis=0)
     for row_idx, (_, cols) in enumerate(active_groups, start=1):
@@ -305,6 +326,67 @@ def get_sarcasm_meta() -> dict | None:
     if "sarcasm_meta" not in _extra_experts:
         _extra_experts["sarcasm_meta"] = load_mlp_expert(CHECKPOINT_DIR / "sarcasm_meta.pt", SarcasmMetaMLP)
     return _extra_experts["sarcasm_meta"]
+
+
+def get_vocal_sarcasm_expert() -> dict | None:
+    if "vocal_sarcasm" not in _extra_experts:
+        _extra_experts["vocal_sarcasm"] = load_mlp_expert(CHECKPOINT_DIR / "vocal_sarcasm.pt", VocalSarcasmMLP)
+    return _extra_experts["vocal_sarcasm"]
+
+
+def get_3pillar_meta() -> dict | None:
+    if "sarcasm_3pillar" not in _extra_experts:
+        _extra_experts["sarcasm_3pillar"] = load_mlp_expert(CHECKPOINT_DIR / "sarcasm_3pillar.pt", ThreePillarFusionMLP)
+    return _extra_experts["sarcasm_3pillar"]
+
+
+def get_text_sarcasm_model() -> dict | None:
+    if "text_sarcasm_ft" not in _extra_experts:
+        ts_dir = CHECKPOINT_DIR / "text_sarcasm_ft"
+        if not (ts_dir / "config.json").exists():
+            _extra_experts["text_sarcasm_ft"] = None
+            return None
+        dev = pick_device()
+        print(f"Lade Säule 1 Text-Sarkasmus-Modell (~97k 2-Stufen) auf {dev} …", flush=True)
+        tok = AutoTokenizer.from_pretrained(str(ts_dir), local_files_only=True)
+        mod = AutoModelForSequenceClassification.from_pretrained(str(ts_dir), local_files_only=True).to(dev).eval()
+        temp = 1.0
+        meta_p = ts_dir / "meta.json"
+        if meta_p.exists():
+            temp = float(json.loads(meta_p.read_text()).get("temperature", 1.0))
+        _extra_experts["text_sarcasm_ft"] = {"tokenizer": tok, "model": mod, "device": dev, "temperature": temp}
+    return _extra_experts["text_sarcasm_ft"]
+
+
+@torch.inference_mode()
+def predict_text_sarcasm_with_highlights(text: str) -> dict | None:
+    """Berechnet Säule 1 (Text-Sarkasmus 0..1) + Auslösewörter via 1-Batch Leave-One-Word-Out."""
+    ts = get_text_sarcasm_model()
+    if ts is None:
+        return None
+    tok, mod, dev, temp = ts["tokenizer"], ts["model"], ts["device"], ts["temperature"]
+    words = text.split()
+    variants = [text]
+    if 3 <= len(words) <= 28:
+        for i in range(len(words)):
+            variants.append(" ".join(words[:i] + words[i + 1 :]))
+    inp = tok(variants, padding=True, truncation=True, max_length=96, return_tensors="pt").to(dev)
+    logits = mod(**inp).logits.float().cpu().numpy()
+    probs = softmax_np(logits, temp)[:, 1]
+    base_p = float(probs[0])
+    highlights = []
+    if len(variants) > 1:
+        impacts = [(words[i], round((base_p - float(probs[i + 1])) * 100.0, 1)) for i in range(len(words))]
+        impacts.sort(key=lambda item: item[1], reverse=True)
+        highlights = [{"word": w, "impact": imp} for w, imp in impacts[:3] if imp >= 2.0]
+    top_words = ", ".join(f"‚{h['word']}‘ (+{h['impact']} %)" for h in highlights)
+    summary = f"Auslösewörter: {top_words}" if top_words else ("Deutliches Text-Sarkasmus-Muster." if base_p >= 0.55 else "Wortlaut allein wirkt unauffällig.")
+    return {
+        "score": round(base_p, 3),
+        "is_sarcastic": bool(base_p >= 0.55),
+        "highlights": highlights,
+        "summary": summary,
+    }
 
 
 @torch.inference_mode()
@@ -407,6 +489,8 @@ def predict_text(text: str) -> dict | None:
             "summary": f"Rhetorische/spöttische Frage ({int(r_prob * 100)} %)." if r_prob >= 0.55 else "",
         }
 
+    txt_sarc_info = predict_text_sarcasm_with_highlights(text)
+
     return {
         "text": text,
         "probs": prob_dict,
@@ -416,6 +500,7 @@ def predict_text(text: str) -> dict | None:
         "hyperbole": hyp_info,
         "commonsense": cs_info,
         "rhetorical": rhet_info,
+        "text_sarcasm": txt_sarc_info,
         "text_emb": ft_text_emb,
     }
 
@@ -743,47 +828,79 @@ def analyze_discrepancy(
         irony_score += 0.12
         reasons.append("Stimmverlauf kippt im Satz (lebhafter Einstieg → flacher/tiefer Abfall am Satzende).")
 
-    # 8. Finales Cross-Modal Fusion-MLP (33 Experten+Stimmverlauf + 1024 Audio + 1024 Text)
-    meta_mlp = get_sarcasm_meta()
+    # 8. Basis-Vektor (33 explizite Experten + Stimmverlauf) + Säule 2 (Vokaler Sarkasmus) + Transparente 3-Säulen-Fusion
+    nat_score = float(prosody_style.get("natural_score", 1.0)) if prosody_style else 1.0
+    h_val = float(hyp.get("hyperbole_score", 0.0)) if hyp else 0.0
+    cs_val = float(cs.get("clash_score", 0.0)) if cs else 0.0
+    c_prob_f = (c_info["probs"].get("contrast", 0.0) if c_info else 0.0)
+    v_jump_f = (c_info["valence_jump"] if c_info else 0.0)
+    p_arr = prosody_vec[0].astype("float32") if prosody_vec is not None else np.zeros(20, dtype="float32")
+    speaking_rate, hnr_mean, jitter, shimmer = float(p_arr[15]), float(p_arr[16]), float(p_arr[18]), float(p_arr[19])
+    base_33 = np.array([
+        voice_probs.get("anger", 0.0), voice_probs.get("joy", 0.0),
+        voice_probs.get("neutral", 0.0), voice_probs.get("sadness", 0.0),
+        voice_vad.get("arousal", 0.5), voice_vad.get("dominance", 0.5), voice_vad.get("valence", 0.0),
+        text_res["probs"].get("anger", 0.0), text_res["probs"].get("joy", 0.0),
+        text_res["probs"].get("neutral", 0.0), text_res["probs"].get("sadness", 0.0),
+        t_val,
+        c_prob_f, v_jump_f,
+        deadpan_score, nat_score, theatrical_score,
+        h_val, cs_val, rhet_score,
+        speaking_rate, hnr_mean, jitter, shimmer,
+        gap, abs_gap, h_val * deadpan_score,
+        *[float(v) for v in contour_arr],
+    ], dtype="float32")
+
+    aud_emb = feat_cache["audeering"][0, :1024].astype("float32") if (feat_cache and "audeering" in feat_cache) else np.zeros(1024, dtype="float32")
+    txt_emb = text_res.get("text_emb")
+    txt_emb_arr = np.asarray(txt_emb, dtype="float32") if txt_emb is not None else np.zeros(1024, dtype="float32")
+    full_2081 = np.concatenate([base_33, aud_emb, txt_emb_arr])
+
+    # Säule 2: Vokaler Sarkasmus-Indikator (Audio-Only)
+    voc_exp = get_vocal_sarcasm_expert()
+    vocal_sarc_info = None
+    if voc_exp is not None:
+        voc_in = np.concatenate([base_33[VOCAL_EXPLICIT_COLS], aud_emb]).astype("float32")
+        p_voc = float(predict_mlp_expert(voc_exp, voc_in)[1])
+        vocal_sarc_info = {
+            "score": round(p_voc, 3),
+            "is_sarcastic": bool(p_voc >= 0.55),
+            "summary": f"Vokaler Tonfall wirkt spöttisch/auffällig ({int(p_voc * 100)} %)." if p_voc >= 0.55 else f"Stimmklang allein wirkt eher neutral ({int(p_voc * 100)} %).",
+        }
+
+    # Säule 1: Text-Sarkasmus-Experte (~97k 2-Stufen)
+    txt_sarc_info = text_res.get("text_sarcasm")
+    if txt_sarc_info and txt_sarc_info.get("is_sarcastic"):
+        signals.append("text_sarcasm")
+        irony_score += 0.30 * float(txt_sarc_info["score"])
+        if txt_sarc_info.get("highlights"):
+            reasons.append(f"Text-Sarkasmus ({int(txt_sarc_info['score'] * 100)} %, {txt_sarc_info['summary']}).")
+
+    # Bevorzugt die neue transparente 3-Säulen-Late-Fusion (33 erklärbare Signale, 0 Blackbox-Embeddings!)
+    pillar3_mlp = get_3pillar_meta()
     meta_mlp_prob = None
-    if meta_mlp is not None:
-        nat_score = float(prosody_style.get("natural_score", 1.0)) if prosody_style else 1.0
-        h_val = float(hyp.get("hyperbole_score", 0.0)) if hyp else 0.0
-        cs_val = float(cs.get("clash_score", 0.0)) if cs else 0.0
-        c_prob_f = (c_info["probs"].get("contrast", 0.0) if c_info else 0.0)
-        v_jump_f = (c_info["valence_jump"] if c_info else 0.0)
-        p_arr = prosody_vec[0].astype("float32") if prosody_vec is not None else np.zeros(20, dtype="float32")
-        speaking_rate, hnr_mean, jitter, shimmer = float(p_arr[15]), float(p_arr[16]), float(p_arr[18]), float(p_arr[19])
-        meta_vec = np.array([
-            voice_probs.get("anger", 0.0), voice_probs.get("joy", 0.0),
-            voice_probs.get("neutral", 0.0), voice_probs.get("sadness", 0.0),
-            voice_vad.get("arousal", 0.5), voice_vad.get("dominance", 0.5), voice_vad.get("valence", 0.0),
-            text_res["probs"].get("anger", 0.0), text_res["probs"].get("joy", 0.0),
-            text_res["probs"].get("neutral", 0.0), text_res["probs"].get("sadness", 0.0),
-            t_val,
-            c_prob_f, v_jump_f,
-            deadpan_score, nat_score, theatrical_score,
-            h_val, cs_val, rhet_score,
-            speaking_rate, hnr_mean, jitter, shimmer,
-            gap, abs_gap, h_val * deadpan_score,
-            *[float(v) for v in contour_arr],
-        ], dtype="float32")
-        if meta_mlp["mean"].shape[0] > 64:
-            aud_emb = feat_cache["audeering"][0, :1024].astype("float32") if (feat_cache and "audeering" in feat_cache) else np.zeros(1024, dtype="float32")
-            txt_emb = text_res.get("text_emb")
-            if txt_emb is None:
-                txt_emb = np.zeros(1024, dtype="float32")
-            meta_vec = np.concatenate([meta_vec, aud_emb, np.asarray(txt_emb, dtype="float32")])
-        shap_contribs = []
-        if len(meta_vec) == meta_mlp["mean"].shape[0]:
-            meta_mlp_prob = float(predict_mlp_expert(meta_mlp, meta_vec)[1])
-            shap_contribs = explain_sarcasm_shap(meta_mlp, meta_vec)
-            final_prob = float(np.clip(0.50 * meta_mlp_prob + 0.50 * np.clip(irony_score, 0.0, 0.99), 0.0, 0.99))
+    shap_contribs = []
+    if pillar3_mlp is not None and txt_sarc_info is not None and vocal_sarc_info is not None:
+        vec_3p = build_3pillar_matrix(
+            full_2081.reshape(1, -1),
+            np.array([txt_sarc_info["score"]], dtype="float32"),
+            np.array([vocal_sarc_info["score"]], dtype="float32"),
+        )[0]
+        meta_mlp_prob = float(predict_mlp_expert(pillar3_mlp, vec_3p)[1])
+        shap_contribs = explain_sarcasm_shap(pillar3_mlp, vec_3p, groups=SHAP_GROUPS_3PILLAR)
+        final_prob = float(np.clip(0.65 * meta_mlp_prob + 0.35 * np.clip(irony_score, 0.0, 0.99), 0.0, 0.99))
+    else:
+        meta_mlp = get_sarcasm_meta()
+        if meta_mlp is not None:
+            meta_vec = full_2081 if meta_mlp["mean"].shape[0] > 64 else base_33
+            if len(meta_vec) == meta_mlp["mean"].shape[0]:
+                meta_mlp_prob = float(predict_mlp_expert(meta_mlp, meta_vec)[1])
+                shap_contribs = explain_sarcasm_shap(meta_mlp, meta_vec)
+                final_prob = float(np.clip(0.50 * meta_mlp_prob + 0.50 * np.clip(irony_score, 0.0, 0.99), 0.0, 0.99))
+            else:
+                final_prob = float(np.clip(irony_score, 0.0, 0.99))
         else:
             final_prob = float(np.clip(irony_score, 0.0, 0.99))
-    else:
-        shap_contribs = []
-        final_prob = float(np.clip(irony_score, 0.0, 0.99))
 
     final_pct = int(round(final_prob * 100))
 
@@ -811,6 +928,8 @@ def analyze_discrepancy(
         "prosody_style": prosody_style,
         "hyperbole": hyp,
         "commonsense": cs,
+        "text_sarcasm": txt_sarc_info,
+        "vocal_sarcasm": vocal_sarc_info,
         "shap": shap_contribs,
         "summary": summary,
     }
@@ -1050,10 +1169,13 @@ def warmup_models_background() -> None:
             get_encoder(key)
         get_audeering()
         get_text_bundle()
+        get_text_sarcasm_model()
         get_llm_commonsense()
         get_prosody_expert()
+        get_vocal_sarcasm_expert()
+        get_3pillar_meta()
         get_sarcasm_meta()
-    print("✓ Alle Stimm- & Text-Modelle im RAM bereit!", flush=True)
+    print("✓ Alle Stimm-, Text- & 3-Säulen-Sarkasmus-Modelle im RAM bereit!", flush=True)
 
 
 if __name__ == "__main__":

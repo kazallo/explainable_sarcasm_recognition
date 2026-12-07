@@ -90,9 +90,10 @@
 <main>
   <h1>Sarkasmus-Demo</h1>
   <p class="sub">
-    Erkennt Sarkasmus und Ironie in gesprochener englischer Sprache durch dein bestes <b>Stimm-Modell (90,8 % UAR)</b>,
-    <b>Text-Modell (roberta-large)</b>, 4 spezialisierte Experten (Prosodie/Deadpan, Hyperbel, Weltwissen-LLM, Rhetorische Fragen)
-    sowie ein erklärbares <b>Cross-Modal Fusion-MLP mit SHAP-Beiträgen</b>.
+    Erkennt Sarkasmus und Ironie in gesprochener englischer Sprache durch eine transparente <b>3-Säulen-Late-Fusion</b>:
+    <b>Säule 1 (Text-Sarkasmus, ~97k Modell + Auslösewörter)</b>, <b>Säule 2 (Vokaler Sarkasmus-Indikator, Audio-Only)</b>
+    und <b>Säule 3 (Stimme-vs-Text-Valenzbruch + Prosodie/Deadpan, Satz-Kontrast, Hyperbel, Weltwissen-LLM, Rhetorik)</b>
+    mit vollständig erklärbaren <b>SHAP-Beiträgen</b>.
   </p>
 
   <div class="card" id="spkCard">
@@ -153,7 +154,7 @@
       </div>
 
       <div class="card" id="textCard">
-        <label>2. Wörtliche Text-Emotion (roberta-base, ohne MELD)</label>
+        <label>2. Wörtliche Text-Emotion (roberta-large, 80,7 % UAR)</label>
         <div class="quote hidden" id="transcriptBox"></div>
         <div class="top-emo" id="textTop">–</div>
         <div id="textBars"></div>
@@ -162,6 +163,20 @@
     </div>
 
     <div class="grid-2" style="margin-top: 16px;">
+      <div class="card" id="expTextSarcasmCard">
+        <label>Säule 1: Text-Sarkasmus (~97k Modell + Auslösewörter)</label>
+        <div class="top-emo" id="expTextSarcasmTop">–</div>
+        <div id="expTextSarcasmBars"></div>
+        <div class="meta" id="expTextSarcasmMeta"></div>
+      </div>
+
+      <div class="card" id="expVocalSarcasmCard">
+        <label>Säule 2: Vokaler Sarkasmus-Indikator (Audio-Only)</label>
+        <div class="top-emo" id="expVocalSarcasmTop">–</div>
+        <div id="expVocalSarcasmBars"></div>
+        <div class="meta" id="expVocalSarcasmMeta"></div>
+      </div>
+
       <div class="card" id="expProsodyCard">
         <label>3. Akustischer Vortragsstil (Prosodie-MLP)</label>
         <div class="top-emo" id="expProsodyTop">–</div>
@@ -368,17 +383,18 @@ els.textOnlyBtn.addEventListener("click", async () => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `Fehler ${response.status}`);
 
+    const hasTs = data.text_sarcasm && data.text_sarcasm.is_sarcastic;
     const hasClash = data.commonsense && data.commonsense.is_clash;
     const hasHyp = data.hyperbole && data.hyperbole.is_hyperbolic;
-    if (hasClash || hasHyp) {
-      els.discBanner.className = "disc-banner medium";
-      let hint = "";
-      if (hasClash && hasHyp) hint = `Text enthält sowohl einen Situations-Widerspruch (${data.commonsense.summary}) als auch extreme Übertreibungen (${data.hyperbole.summary}). Hoher textbasierter Sarkasmus-Verdacht!`;
-      else if (hasClash) hint = `Text enthält einen Situations-Widerspruch: ${data.commonsense.summary}`;
-      else hint = `Text enthält sprachliche Übertreibung: ${data.hyperbole.summary}`;
+    if (hasTs || hasClash || hasHyp) {
+      els.discBanner.className = hasTs && data.text_sarcasm.score >= 0.7 ? "disc-banner high" : "disc-banner medium";
+      const parts = [];
+      if (hasTs) parts.push(`Text-Sarkasmus-Modell: ${Math.round(data.text_sarcasm.score * 100)} % (${data.text_sarcasm.summary})`);
+      if (hasClash) parts.push(`Situations-Widerspruch: ${data.commonsense.summary}`);
+      if (hasHyp) parts.push(`Übertreibung: ${data.hyperbole.summary}`);
       els.discBanner.innerHTML = `
         <div style="margin-bottom:4px;"><strong style="font-size:1.02rem;">⚠️ Text-Ironie-Hinweis</strong></div>
-        <div style="line-height:1.45; font-size:0.92rem;">${hint} <br><em style="color:var(--muted); font-size:0.85rem;">(Nimm den Satz per Mikrofon auf, um zu prüfen, ob die Stimme deadpan oder theatralisch klingt!)</em></div>
+        <div style="line-height:1.45; font-size:0.92rem;">${parts.join(" · ")} <br><em style="color:var(--muted); font-size:0.85rem;">(Nimm den Satz per Mikrofon auf, um auch Säule 2 (vokaler Indikator) und den Stimme-vs-Text-Bruch zu prüfen!)</em></div>
       `;
       els.discBanner.classList.remove("hidden");
     } else {
@@ -388,6 +404,7 @@ els.textOnlyBtn.addEventListener("click", async () => {
     els.voiceTop.textContent = "– (Nur Text getestet)";
     els.voiceBars.innerHTML = "";
     els.voiceMeta.textContent = "Nimm einen Satz per Mikrofon auf, um auch die Stimm-Emotion und Prosodie zu vergleichen.";
+    renderExpertCard("expVocalSarcasm", null, "Nur Text getestet (für Stimm-Indikator Audio aufnehmen).", false);
     renderExpertCard("expProsody", null, "Nur Text getestet (für Prosodie Audio aufnehmen).", false);
     renderTextBox(data);
     els.resultSection.classList.remove("hidden");
@@ -661,6 +678,7 @@ function renderTextBox(textRes) {
     els.textTop.textContent = "Kein Text erkannt";
     els.textBars.innerHTML = "";
     els.textMeta.textContent = "";
+    renderExpertCard("expTextSarcasm", null, "Kein Text erkannt.", true);
     renderExpertCard("expContrast", null, "Kein Text erkannt.", true);
     renderExpertCard("expHyperbole", null, "Kein Text erkannt.", true);
     renderExpertCard("expCommonsense", null, "Kein Text erkannt.", true);
@@ -674,6 +692,19 @@ function renderTextBox(textRes) {
   fillBars(els.textBars, textRes.probs, true);
   const valSign = textRes.valence >= 0 ? `+${textRes.valence.toFixed(2)}` : textRes.valence.toFixed(2);
   els.textMeta.textContent = `Text-Valenz: ${valSign} (Skala -1 negativ bis +1 positiv)`;
+
+  // Säule 1: Text-Sarkasmus (~97k Modell + Auslösewörter)
+  if (textRes.text_sarcasm) {
+    const ts = textRes.text_sarcasm;
+    const tScore = Number(ts.score || 0);
+    const tProbs = { literal: Math.max(0, 1 - tScore), sarcastic: Math.min(1, tScore) };
+    const hlHtml = (ts.highlights && ts.highlights.length)
+      ? `<b>Auslösewörter:</b> ${ts.highlights.map((h) => `<code>${h.word}</code> (+${h.impact} %)`).join(" · ")}`
+      : (ts.summary || "Wortlaut allein wirkt unauffällig.");
+    renderExpertCard("expTextSarcasm", tProbs, hlHtml, true);
+  } else {
+    renderExpertCard("expTextSarcasm", null, "Säule-1-Checkpoint (<code>text_sarcasm_ft</code>) noch nicht geladen.", true);
+  }
 
   // 4. Innerer Text-Kontrast (Satz-Bruch)
   if (textRes.contrast) {
@@ -730,6 +761,16 @@ function renderClipResult(clip, computeSeconds, spkCount) {
   els.voiceMeta.textContent =
     `Stimm-Valenz: ${vSign} · Arousal: ${(vad.arousal * 100).toFixed(0)} % · Dominanz: ${(vad.dominance * 100).toFixed(0)} % · ` +
     `${spkCount} Aufnahme(n) im Profil${timeInfo}`;
+
+  // Säule 2: Vokaler Sarkasmus-Indikator (Audio-Only)
+  if (clip.discrepancy && clip.discrepancy.vocal_sarcasm) {
+    const vs = clip.discrepancy.vocal_sarcasm;
+    const vScore = Number(vs.score || 0);
+    const vProbs = { neutral: Math.max(0, 1 - vScore), sarcastic: Math.min(1, vScore) };
+    renderExpertCard("expVocalSarcasm", vProbs, vs.summary || "", false);
+  } else {
+    renderExpertCard("expVocalSarcasm", null, "Kein vokaler Sarkasmus-Score berechnet (Text für Fusion erforderlich).", false);
+  }
 
   // 3. Prosodie-Stil-Karte (Deadpan / Natural / Theatrical)
   if (clip.prosody_style) {
