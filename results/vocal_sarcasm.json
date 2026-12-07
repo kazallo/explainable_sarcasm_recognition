@@ -1,0 +1,23 @@
+{
+  "modality": "audio_only",
+  "in_dim": 1044,
+  "temperature": 1.1739897312222582,
+  "blind_podsarc_3_episodes": {
+    "n": 1026,
+    "n_sarcasm": 404,
+    "n_non_sarcasm": 622,
+    "accuracy": 0.7153996101364523,
+    "balanced_accuracy": 0.6828579160166821,
+    "macro_f1": 0.6876126126126125,
+    "auc": 0.7897233453248862
+  },
+  "blind_mustard_pp_episodes": {
+    "n": 260,
+    "n_sarcasm": 133,
+    "n_non_sarcasm": 127,
+    "accuracy": 0.6923076923076923,
+    "balanced_accuracy": 0.6921437451897461,
+    "macro_f1": 0.6921437451897461,
+    "auc": 0.7617074181516784
+  }
+}

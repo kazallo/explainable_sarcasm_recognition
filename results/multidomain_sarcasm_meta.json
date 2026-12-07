@@ -1,25 +1,36 @@
 {
-  "train_corpus": "multidomain_podsarc_mustardpp_80pct",
-  "temperature": 1.6528279057467583,
-  "blind_podsarc_holdout": {
-    "n": 2205,
-    "accuracy": 0.7836734693877551,
-    "balanced_accuracy": 0.7588975155279503,
-    "macro_f1": 0.7628074633499831,
-    "auc": 0.8501109139307896
+  "protocol": "episode_and_scene_disjoint_natural_distribution",
+  "podsarc_test_episodes": [
+    "78",
+    "79",
+    "80"
+  ],
+  "temperature": 1.5052185537624223,
+  "blind_podsarc_3_episodes": {
+    "n": 1026,
+    "n_sarcasm": 404,
+    "n_non_sarcasm": 622,
+    "accuracy": 0.7651072124756335,
+    "balanced_accuracy": 0.7373014230683519,
+    "macro_f1": 0.743938545085129,
+    "auc": 0.8411503931743657
   },
-  "blind_mustard_pp_holdout": {
-    "n": 241,
-    "accuracy": 0.6804979253112033,
-    "balanced_accuracy": 0.6803374655647383,
-    "macro_f1": 0.6799468791500665,
-    "auc": 0.7837465564738292
+  "blind_mustard_pp_episodes": {
+    "n": 260,
+    "n_sarcasm": 133,
+    "n_non_sarcasm": 127,
+    "accuracy": 0.6961538461538461,
+    "balanced_accuracy": 0.6957255343082115,
+    "macro_f1": 0.6957893333728284,
+    "auc": 0.7724823870700374
   },
-  "blind_combined_holdout": {
-    "n": 2446,
-    "accuracy": 0.7735077677841373,
-    "balanced_accuracy": 0.7540383085142662,
-    "macro_f1": 0.7566378960450273,
-    "auc": 0.8419262248493804
+  "blind_combined": {
+    "n": 1286,
+    "n_sarcasm": 537,
+    "n_non_sarcasm": 749,
+    "accuracy": 0.7511664074650077,
+    "balanced_accuracy": 0.7344640774912795,
+    "macro_f1": 0.7382188295165395,
+    "auc": 0.8259181080671187
   }
 }

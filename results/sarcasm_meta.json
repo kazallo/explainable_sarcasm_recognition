@@ -1,12 +1,15 @@
 {
-  "train_corpus": "multidomain_podsarc_mustardpp_80pct",
-  "accuracy": 0.7735077677841373,
-  "macro_f1": 0.7566378960450273,
-  "auc": 0.8419262248493804,
-  "podsarc_holdout_acc": 0.7836734693877551,
-  "podsarc_holdout_auc": 0.8501109139307896,
-  "mustard_holdout_acc": 0.6804979253112033,
-  "mustard_holdout_auc": 0.7837465564738292,
-  "temperature": 1.6528279057467583,
-  "n_test_total": 2446
+  "protocol": "episode_and_scene_disjoint_natural_distribution",
+  "accuracy": 0.7511664074650077,
+  "macro_f1": 0.7382188295165395,
+  "auc": 0.8259181080671187,
+  "podsarc_3ep_acc": 0.7651072124756335,
+  "podsarc_3ep_uar": 0.7373014230683519,
+  "podsarc_3ep_f1": 0.743938545085129,
+  "podsarc_3ep_auc": 0.8411503931743657,
+  "mustard_ep_acc": 0.6961538461538461,
+  "mustard_ep_uar": 0.6957255343082115,
+  "mustard_ep_f1": 0.6957893333728284,
+  "mustard_ep_auc": 0.7724823870700374,
+  "temperature": 1.5052185537624223
 }
